@@ -241,23 +241,33 @@ pub async fn run_quick_downloads(
     let joins = FuturesUnordered::new();
 
     for (_, (_download, _release, compat_tool, targets)) in groups {
-        joins.push(download_validate_unpack_to_targets(
-            _download,
-            compat_tool,
-            targets,
-            multi_progress.clone(),
-        ));
+        let multi_progress = multi_progress.clone();
+        joins.push(async move {
+            let res = download_validate_unpack_to_targets(
+                _download,
+                compat_tool,
+                targets.clone(),
+                multi_progress,
+            )
+            .await;
+            (targets, res)
+        });
     }
 
+    // Install targets of the groups that installed successfully.
+    let mut installed_targets: Vec<apps::AppInstallations> = vec![];
     joins
-        .for_each(|res| {
-            if let Err(e) = res {
-                multi_progress.println(format!("{e}")).unwrap();
+        .for_each(|(targets, res)| {
+            match res {
+                Ok(()) => installed_targets.extend(targets),
+                Err(e) => multi_progress.println(format!("{e}")).unwrap(),
             }
             future::ready(())
         })
         .await;
     multi_progress.clear().unwrap();
+
+    crate::steam_warning::warn_if_steam_running(&installed_targets);
 
     // Prompt to view changelogs after downloads complete
     prompt_changelogs(&release_tool_pairs).await;
@@ -588,6 +598,10 @@ pub async fn download_to_selected_app(
             eprintln!("{e}");
             return Err(anyhow!("Installation failed with Error"));
         }
+    }
+
+    if !releases.is_empty() {
+        crate::steam_warning::warn_if_steam_running(std::slice::from_ref(&app_inst));
     }
 
     let pairs: Vec<(Release, CompatTool)> = releases

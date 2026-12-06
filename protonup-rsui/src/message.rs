@@ -51,6 +51,11 @@ pub(crate) enum Message {
 
     TickSpinner,
 
+    /// Result of the one-off check for a running Steam client.
+    SteamRunningChecked(bool),
+    /// Toggles the blink phase of the Steam restart warning.
+    SteamWarningBlink,
+
     Cancel,
 
     CloseRequested,

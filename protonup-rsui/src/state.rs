@@ -80,6 +80,12 @@ pub(crate) struct ProtonupGui {
     pub show_controller_shortcuts: bool,
     /// Set when gamepad support could not be initialized (headless, no udev, …).
     pub gamepads_unavailable: bool,
+
+    /// Whether Steam was running when the current Steam install started.
+    /// `None` until the check finishes (or when not installing for Steam).
+    pub steam_running: Option<bool>,
+    /// Current phase of the blinking Steam restart warning.
+    pub steam_warning_blink_on: bool,
 }
 
 /// Where keyboard/controller focus currently is.
@@ -170,6 +176,8 @@ impl Default for ProtonupGui {
             show_keyboard_shortcuts: false,
             show_controller_shortcuts: false,
             gamepads_unavailable: false,
+            steam_running: None,
+            steam_warning_blink_on: true,
         }
     }
 }
@@ -306,7 +314,47 @@ impl ProtonupGui {
 
         self.quick_update_status = QuickUpdateStatus::Idle;
 
+        self.steam_running = None;
+        self.steam_warning_blink_on = true;
+
         self.focus = FocusState::default();
+    }
+
+    /// Whether the current install flow writes tools into Steam.
+    ///
+    /// True for "Download for Steam", and for Quick Update when a Steam
+    /// installation (native or Flatpak) was detected.
+    pub fn installs_for_steam(&self) -> bool {
+        match self.app_mode {
+            AppMode::DownloadForSteam => true,
+            AppMode::QuickUpdate => self
+                .detected_apps
+                .iter()
+                .any(|app| app.as_app() == App::Steam),
+            _ => false,
+        }
+    }
+
+    /// Starts the one-off "is Steam running?" check for a Steam install.
+    ///
+    /// Returns [`Task::none`] when the current flow does not target Steam.
+    pub fn check_steam_running(&mut self) -> Task<Message> {
+        self.steam_running = None;
+        self.steam_warning_blink_on = true;
+        if !self.installs_for_steam() {
+            return Task::none();
+        }
+        Task::perform(
+            async { libprotonup::apps::detect_steam_running() },
+            Message::SteamRunningChecked,
+        )
+    }
+
+    /// Whether the Steam restart warning is on screen in its blinking form.
+    pub fn steam_warning_blinking(&self) -> bool {
+        self.steam_running == Some(true)
+            && self.installs_for_steam()
+            && crate::views::selection_flow::downloading(self)
     }
 
     pub fn start_downloads(&mut self, force_reinstall_names: HashSet<String>) -> Task<Message> {
@@ -353,7 +401,10 @@ impl ProtonupGui {
         );
         self.download_handle = Some(handle);
 
-        task.map(Message::DownloadUpdate)
+        Task::batch([
+            task.map(Message::DownloadUpdate),
+            self.check_steam_running(),
+        ])
     }
 
     pub async fn detect_app_and_fetch_tools(
@@ -491,6 +542,13 @@ impl ProtonupGui {
         {
             subscriptions
                 .push(iced::window::frames().map(|_| crate::message::Message::TickSpinner));
+        }
+
+        if self.steam_warning_blinking() {
+            subscriptions.push(
+                iced::time::every(crate::views::steam_warning::BLINK_INTERVAL)
+                    .map(|_| crate::message::Message::SteamWarningBlink),
+            );
         }
 
         // Keyboard navigation (only sees events no widget consumed).

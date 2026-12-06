@@ -12,6 +12,7 @@ mod download;
 mod file_path;
 mod helper_menus;
 mod manage_apps;
+mod steam_warning;
 mod tool_variants;
 
 use cli::Opt;

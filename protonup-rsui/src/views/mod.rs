@@ -21,6 +21,7 @@ pub mod scroll_id;
 pub mod selection_flow;
 pub mod shortcuts;
 pub mod sidebar;
+pub mod steam_warning;
 pub mod tool_selection;
 pub mod tool_variant_selection;
 pub mod version_selection;

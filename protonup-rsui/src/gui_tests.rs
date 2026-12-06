@@ -77,6 +77,8 @@ mod tests {
             show_keyboard_shortcuts: false,
             show_controller_shortcuts: false,
             gamepads_unavailable: false,
+            steam_running: None,
+            steam_warning_blink_on: true,
         }
     }
 
@@ -222,6 +224,8 @@ mod tests {
             show_keyboard_shortcuts: false,
             show_controller_shortcuts: false,
             gamepads_unavailable: false,
+            steam_running: None,
+            steam_warning_blink_on: true,
         };
         let mut ui = simulator(crate::views::app_view(&model));
 
@@ -3206,5 +3210,269 @@ mod tests {
         // Returning to the main menu restores the bare title.
         let _ = crate::update::handle(&mut model, Message::BackToInitial);
         assert_eq!(model.window_title(), TITLE);
+    }
+
+    //
+    // Steam restart warning
+    //
+
+    const STEAM_NOTE: &str = libprotonup::constants::STEAM_RESTART_WARNING;
+
+    /// A model on the download progress screen for the given mode/apps.
+    fn downloading_model(app_mode: AppMode, detected: Vec<AppInstallations>) -> ProtonupGui {
+        let mode = match app_mode {
+            AppMode::QuickUpdate => GuiMode::QuickUpdate,
+            AppMode::DownloadForSteam => GuiMode::DownloadForSteam,
+            AppMode::DownloadForLutris => GuiMode::DownloadForLutris,
+            AppMode::DownloadForCustom => GuiMode::DownloadForCustom,
+            _ => GuiMode::Initial,
+        };
+        ProtonupGui {
+            detected_apps: detected,
+            app_mode,
+            mode,
+            selection_step: SelectionStep::Downloading,
+            download_started: true,
+            quick_update_status: QuickUpdateStatus::InProgress,
+            tools: vec![ToolDownload::new("GEProton GE-Proton9-27".to_string())],
+            ..ready_model()
+        }
+    }
+
+    #[test]
+    fn installs_for_steam_by_mode() {
+        let steam = vec![AppInstallations::Steam];
+        let flatpak = vec![AppInstallations::SteamFlatpak];
+        let lutris = vec![AppInstallations::Lutris];
+
+        assert!(downloading_model(AppMode::DownloadForSteam, lutris.clone()).installs_for_steam());
+        assert!(downloading_model(AppMode::QuickUpdate, steam.clone()).installs_for_steam());
+        assert!(downloading_model(AppMode::QuickUpdate, flatpak).installs_for_steam());
+        assert!(!downloading_model(AppMode::QuickUpdate, lutris.clone()).installs_for_steam());
+        assert!(!downloading_model(AppMode::DownloadForLutris, steam.clone()).installs_for_steam());
+        assert!(!downloading_model(AppMode::DownloadForCustom, steam).installs_for_steam());
+        assert!(!ready_model().installs_for_steam());
+    }
+
+    #[test]
+    fn steam_running_checked_sets_state() {
+        let mut model = downloading_model(AppMode::DownloadForSteam, vec![]);
+        let _ = crate::update::handle(&mut model, Message::SteamRunningChecked(true));
+        assert_eq!(model.steam_running, Some(true));
+
+        let _ = crate::update::handle(&mut model, Message::SteamRunningChecked(false));
+        assert_eq!(model.steam_running, Some(false));
+    }
+
+    #[test]
+    fn steam_running_checked_ignored_outside_steam_installs() {
+        let mut model = downloading_model(AppMode::DownloadForLutris, vec![]);
+        let _ = crate::update::handle(&mut model, Message::SteamRunningChecked(true));
+        assert_eq!(model.steam_running, None);
+    }
+
+    #[test]
+    fn back_to_initial_clears_steam_state() {
+        let mut model = downloading_model(AppMode::DownloadForSteam, vec![]);
+        model.steam_running = Some(true);
+        model.steam_warning_blink_on = false;
+        let _ = crate::update::handle(&mut model, Message::BackToInitial);
+        assert_eq!(model.steam_running, None);
+        assert!(model.steam_warning_blink_on);
+    }
+
+    #[test]
+    fn check_steam_running_resets_previous_result() {
+        let mut model = downloading_model(AppMode::DownloadForSteam, vec![]);
+        model.steam_running = Some(true);
+        model.steam_warning_blink_on = false;
+        let _ = model.check_steam_running();
+        assert_eq!(model.steam_running, None);
+        assert!(model.steam_warning_blink_on);
+    }
+
+    #[test]
+    fn force_reinstall_resets_steam_state() {
+        let mut model = downloading_model(AppMode::QuickUpdate, vec![AppInstallations::Steam]);
+        model.steam_running = Some(false);
+        let _ = crate::update::handle(&mut model, Message::ForceReinstall);
+        // The result is re-checked asynchronously for the new install.
+        assert_eq!(model.steam_running, None);
+    }
+
+    #[test]
+    fn steam_note_shown_while_downloading_for_steam() -> Result<(), Error> {
+        let model = downloading_model(AppMode::DownloadForSteam, vec![AppInstallations::Steam]);
+        let mut ui = simulator(crate::views::app_view(&model));
+        assert!(ui.find(STEAM_NOTE).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn steam_note_shown_on_completion_screen() -> Result<(), Error> {
+        let mut model = downloading_model(AppMode::DownloadForSteam, vec![AppInstallations::Steam]);
+        let _ = crate::update::handle(
+            &mut model,
+            Message::DownloadUpdate(DownloadUpdate::Finished(Ok(vec![(
+                make_test_release("GE-Proton9-27"),
+                make_test_tool(),
+            )]))),
+        );
+        let mut ui = simulator(crate::views::app_view(&model));
+        assert!(ui.find("✓ All tools installed successfully!").is_ok());
+        assert!(ui.find(STEAM_NOTE).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn steam_note_shown_for_quick_update_with_steam() -> Result<(), Error> {
+        let model = downloading_model(
+            AppMode::QuickUpdate,
+            vec![AppInstallations::Lutris, AppInstallations::SteamFlatpak],
+        );
+        let mut ui = simulator(crate::views::app_view(&model));
+        assert!(ui.find(STEAM_NOTE).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn steam_note_hidden_for_lutris_and_custom() {
+        for mode in [AppMode::DownloadForLutris, AppMode::DownloadForCustom] {
+            let model = downloading_model(mode, vec![AppInstallations::Steam]);
+            let mut ui = simulator(crate::views::app_view(&model));
+            assert!(ui.find(STEAM_NOTE).is_err());
+        }
+
+        let model = downloading_model(AppMode::QuickUpdate, vec![AppInstallations::Lutris]);
+        let mut ui = simulator(crate::views::app_view(&model));
+        assert!(ui.find(STEAM_NOTE).is_err());
+    }
+
+    #[test]
+    fn steam_note_prominent_when_steam_running() -> Result<(), Error> {
+        let mut model = downloading_model(AppMode::DownloadForSteam, vec![AppInstallations::Steam]);
+        model.steam_running = Some(true);
+        let mut ui = simulator(crate::views::app_view(&model));
+        assert!(ui.find(format!("⚠ {STEAM_NOTE}")).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn steam_note_style_small_by_default() {
+        use crate::views::steam_warning::{SMALL_SIZE, note_style};
+        for running in [None, Some(false)] {
+            let style = note_style(running, true);
+            assert_eq!(style.size, SMALL_SIZE);
+            assert!(!style.bold);
+        }
+    }
+
+    #[test]
+    fn steam_note_style_bold_red_when_running() {
+        use crate::views::steam_warning::{LARGE_SIZE, SMALL_SIZE, note_style};
+        let style = note_style(Some(true), true);
+        assert_eq!(style.size, LARGE_SIZE);
+        assert!(style.size > SMALL_SIZE);
+        assert!(style.bold);
+        assert!(style.color.r > style.color.g && style.color.r > style.color.b);
+        assert_eq!(style.color.a, 1.0);
+    }
+
+    #[test]
+    fn steam_note_blink_changes_only_opacity() {
+        use crate::views::steam_warning::note_style;
+        let on = note_style(Some(true), true);
+        let off = note_style(Some(true), false);
+        assert!(off.color.a < on.color.a);
+        assert!(off.color.a > 0.0);
+        assert_eq!((on.size, on.bold), (off.size, off.bold));
+        assert_eq!(
+            (on.color.r, on.color.g, on.color.b),
+            (off.color.r, off.color.g, off.color.b)
+        );
+        // The small note does not blink.
+        assert_eq!(
+            note_style(Some(false), true),
+            note_style(Some(false), false)
+        );
+    }
+
+    #[test]
+    fn steam_warning_blink_toggles() {
+        let mut model = downloading_model(AppMode::DownloadForSteam, vec![AppInstallations::Steam]);
+        assert!(model.steam_warning_blink_on);
+        let _ = crate::update::handle(&mut model, Message::SteamWarningBlink);
+        assert!(!model.steam_warning_blink_on);
+        let _ = crate::update::handle(&mut model, Message::SteamWarningBlink);
+        assert!(model.steam_warning_blink_on);
+    }
+
+    #[test]
+    fn steam_warning_blinking_conditions() {
+        let mut model = downloading_model(AppMode::DownloadForSteam, vec![AppInstallations::Steam]);
+        assert!(
+            !model.steam_warning_blinking(),
+            "pending check must not blink"
+        );
+
+        model.steam_running = Some(false);
+        assert!(!model.steam_warning_blinking(), "Steam not running");
+
+        model.steam_running = Some(true);
+        assert!(model.steam_warning_blinking());
+        // The subscription still builds with the blink timer.
+        drop(model.subscription());
+
+        let mut lutris = downloading_model(AppMode::DownloadForLutris, vec![]);
+        lutris.steam_running = Some(true);
+        assert!(!lutris.steam_warning_blinking(), "not a Steam install");
+
+        let mut up_to_date = downloading_model(AppMode::QuickUpdate, vec![AppInstallations::Steam]);
+        up_to_date.steam_running = Some(true);
+        up_to_date.quick_update_status = QuickUpdateStatus::AllUpToDate(vec![]);
+        assert!(!up_to_date.steam_warning_blinking(), "nothing installed");
+    }
+
+    #[test]
+    fn steam_note_pinned_at_bottom_of_page() -> Result<(), Error> {
+        let mut model = downloading_model(AppMode::DownloadForSteam, vec![AppInstallations::Steam]);
+        // Enough tools to overflow the list at Steam Deck resolution.
+        model.tools = (0..30)
+            .map(|i| ToolDownload::new(format!("GEProton GE-Proton9-{i}")))
+            .collect();
+        let _ = crate::update::handle(
+            &mut model,
+            Message::DownloadUpdate(DownloadUpdate::Finished(Ok(vec![(
+                make_test_release("GE-Proton9-27"),
+                make_test_tool(),
+            )]))),
+        );
+
+        let mut ui = Simulator::with_size(
+            Settings::default(),
+            Size::new(1280.0, 800.0),
+            crate::views::app_view(&model),
+        );
+
+        let note = ui
+            .find(STEAM_NOTE)?
+            .visible_bounds()
+            .expect("the Steam note should stay visible");
+        let first_tool = ui.find("GEProton GE-Proton9-0")?.bounds();
+        let back = ui
+            .find("Back to Main Menu")?
+            .visible_bounds()
+            .expect("the action bar should be visible");
+
+        assert!(
+            note.y > first_tool.y,
+            "note {note:?} should be below the list"
+        );
+        assert!(
+            note.y + note.height <= back.y,
+            "note {note:?} should sit above the action bar {back:?}"
+        );
+        assert!(note.y + note.height <= 800.0);
+        Ok(())
     }
 }

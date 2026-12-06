@@ -105,6 +105,28 @@ pub enum AppInstallations {
 Adding support to new tools should be a simple process.
 If it has a default installation folder, the existing methods should work to detect it.
 
+#### Detecting a running Steam client
+
+```rust
+pub fn detect_steam_running() -> bool
+```
+
+Scans `/proc/<pid>/comm` for a process named exactly `steam`. Native and Flatpak
+Steam are both detected, since sandboxed processes are visible in the host's
+`/proc`. Helpers such as `steamwebhelper` are not matched, and any read error
+counts as "not running".
+
+Steam often needs a restart to pick up new compatibility tools, so both front ends
+show `constants::STEAM_RESTART_WARNING` after installing into Steam:
+
+- **GUI**: a small muted note on the download progress and completion screens of
+  "Download for Steam" and of Quick Update when Steam is detected. If Steam was
+  running when the download started, the note is larger, bold, and blinks red.
+  Steam is checked once per download.
+- **CLI**: printed to stderr after a successful install into Steam, only when Steam
+  is running. Bold red on a terminal; plain when stderr is not a terminal or
+  `NO_COLOR` is set.
+
 ---
 
 ### 2. Compatibility Tools (`sources` Module)

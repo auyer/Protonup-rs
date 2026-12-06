@@ -10,6 +10,10 @@ pub const DEFAULT_ARCH: CpuArch = CpuArch::X86;
 pub const DEFAULT_STEAM_TOOL: &str = "GEProton";
 pub const DEFAULT_LUTRIS_TOOL: &str = "GEProton";
 
+/// Warning shown after installing tools for Steam.
+pub const STEAM_RESTART_WARNING: &str =
+    "Steam may require restarting to detect external compatibility tools";
+
 pub const USER_AGENT: &str = "protoup-rs";
 
 pub const MIN_TEMP_SPACE_BYTES: u64 = 1_073_741_824; // 1GB

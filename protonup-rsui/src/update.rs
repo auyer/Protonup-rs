@@ -216,7 +216,10 @@ pub(crate) fn handle(state: &mut ProtonupGui, message: Message) -> Task<Message>
                 let (task, handle) = download_task::run_quick_update(false);
                 state.download_handle = Some(handle);
 
-                task.map(Message::DownloadUpdate)
+                Task::batch([
+                    task.map(Message::DownloadUpdate),
+                    state.check_steam_running(),
+                ])
             }
         }
 
@@ -230,7 +233,10 @@ pub(crate) fn handle(state: &mut ProtonupGui, message: Message) -> Task<Message>
             let (task, handle) = download_task::run_quick_update(true);
             state.download_handle = Some(handle);
 
-            task.map(Message::DownloadUpdate)
+            Task::batch([
+                task.map(Message::DownloadUpdate),
+                state.check_steam_running(),
+            ])
         }
 
         Message::ToggleReinstall(index) => {
@@ -345,6 +351,18 @@ pub(crate) fn handle(state: &mut ProtonupGui, message: Message) -> Task<Message>
         }
 
         Message::TickSpinner => Task::none(),
+
+        Message::SteamRunningChecked(running) => {
+            if state.installs_for_steam() {
+                state.steam_running = Some(running);
+            }
+            Task::none()
+        }
+
+        Message::SteamWarningBlink => {
+            state.steam_warning_blink_on = !state.steam_warning_blink_on;
+            Task::none()
+        }
 
         Message::CloseRequested => {
             std::process::exit(0);

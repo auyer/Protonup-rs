@@ -1,5 +1,5 @@
-use iced::Element;
 use iced::widget::{Column, Row, button, progress_bar, scrollable, text};
+use iced::{Element, Length};
 
 use libprotonup::downloads::Release;
 use libprotonup::sources::CompatTool;
@@ -107,7 +107,16 @@ pub(crate) fn view(state: &ProtonupGui) -> Element<'_, Message> {
         }
     }
 
-    let content: Element<'_, Message> = scrollable(column).id(super::scroll_id::main()).into();
+    let list = scrollable(column)
+        .id(super::scroll_id::main())
+        .height(Length::Fill);
+
+    // The Steam restart note is pinned under the list, so it stays visible
+    // at the bottom of the page however long the list grows.
+    let content: Element<'_, Message> = match super::steam_warning::view(state) {
+        Some(note) => Column::new().spacing(10).push(list).push(note).into(),
+        None => list.into(),
+    };
 
     let actions = actions(state);
     if actions.is_empty() {

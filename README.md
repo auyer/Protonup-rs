@@ -72,6 +72,10 @@ CLI mode fetches release metadata and skips versions already installed at the
 target location before downloading any archives. Skipping exits successfully.
 Use `--force` to download and reinstall an existing version.
 
+After installing into Steam while Steam is running, the CLI prints
+"Steam may require restarting to detect external compatibility tools" to stderr
+(bold red on a terminal; plain when piped or when `NO_COLOR` is set).
+
 #### CLI Options
 
 ```
@@ -222,6 +226,7 @@ Future improvements may include:
     - [x] Scroll with the right stick
     - [ ] Hold key to repeat action (or left stick)
 - [x] Installer option to add to Steam
+- [x] Warn that Steam may require restarting to detect newly installed compatibility tools (GUI note, bold and blinking red when Steam is running; CLI warning when Steam is running)
 
 
 ## Feedbacks & Contributing
