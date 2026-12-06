@@ -60,6 +60,36 @@ jobs:
             echo "RELEASE_TITLE=v$CURRENT_VERSION" >> "$GITHUB_ENV"
           fi
 
+      # GitHub ignores target_commitish when the tag already exists, so a stale
+      # tag (e.g. from an earlier pre-release run on the same day) would silently
+      # attach this build to the wrong commit. Fail before building instead.
+      - name: Check existing tag points at this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/${{ github.repository }}/git"
+          # On errors, gh prints the JSON error body to stdout and "(HTTP <code>)"
+          # to stderr, so check the exit status and the code, never stdout alone.
+          if ! ref=$(gh api "$api/ref/tags/$RELEASE_TAG" --jq '.object.type + " " + .object.sha' 2>"$RUNNER_TEMP/gh_err"); then
+            if grep -q 'HTTP 404' "$RUNNER_TEMP/gh_err"; then
+              echo "Tag $RELEASE_TAG does not exist yet."
+              exit 0
+            fi
+            echo "::error::Could not look up tag $RELEASE_TAG: $(cat "$RUNNER_TEMP/gh_err")"
+            exit 1
+          fi
+          read -r type existing <<< "$ref"
+          # Annotated tags point at a tag object; follow it to the commit.
+          if [ "$type" = "tag" ]; then
+            existing=$(gh api "$api/tags/$existing" --jq .object.sha)
+          fi
+          if [ "$existing" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag $RELEASE_TAG already exists at $existing, not $GITHUB_SHA. Delete the tag (git push origin :refs/tags/$RELEASE_TAG) or rerun another day."
+            exit 1
+          fi
+          echo "Tag $RELEASE_TAG already points at $GITHUB_SHA."
+
       - name: Update local toolchain
         run: |
           rustup update
@@ -130,7 +160,6 @@ jobs:
           draft: true
           prerelease: ${{ env.PRE_RELEASE == 'true' }}
           generate_release_notes: false
-          append: true
           files: |
             target/release/protonup-rs**.{gz,zip,rpm,deb}
             target/release/protonup-rsui**.{gz,zip,rpm,deb}
