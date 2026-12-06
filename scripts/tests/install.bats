@@ -30,6 +30,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 src="${url#file://}"
+src="${src%%\?*}"
 if [ -z "$out" ]; then
   echo "fake-curl: missing -o destination" >&2
   exit 2
@@ -42,35 +43,95 @@ cp "$src" "$out"
 EOF
   chmod +x "$FAKEBIN/curl"
 
+  # Fake steam: records its arguments, one per line.
+  cat > "$FAKEBIN/steam" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$@" > "$TEST_ROOT/steam-args"
+EOF
+  chmod +x "$FAKEBIN/steam"
+
+  # Fake pgrep: Steam is "running" when $TEST_ROOT/steam-running exists.
+  cat > "$FAKEBIN/pgrep" <<EOF
+#!/usr/bin/env bash
+[ -e "$TEST_ROOT/steam-running" ]
+EOF
+  chmod +x "$FAKEBIN/pgrep"
+
   export PATH="$FAKEBIN:$PATH"
   export HOME="$TEST_ROOT/home"
   export PROTONUP_RELEASES_BASE="file://$FIXTURE"
   export PROTONUP_RAW_BASE="file://$FIXTURE"
+  export PROTONUP_API_BASE="file://$FIXTURE/api"
+  export PROTONUP_STEAM_SENTINEL="$TEST_ROOT/addnonsteamgamefile"
 
   make_fixture
+}
+
+PRE_TAG="pre-release-1.0.0-rc4-2026-11-05"
+
+# Write a releases API response listing the given tags, newest first.
+write_releases_json() {
+  local tag first=1
+  mkdir -p "$FIXTURE/api/repos/auyer/protonup-rs"
+  {
+    printf '[\n'
+    for tag in "$@"; do
+      [ "$first" = 1 ] || printf ',\n'
+      first=0
+      printf '  {\n    "tag_name": "%s",\n    "prerelease": true\n  }' "$tag"
+    done
+    printf '\n]\n'
+  } > "$FIXTURE/api/repos/auyer/protonup-rs/releases"
+}
+
+# Wait up to ~5s for the (possibly backgrounded) fake steam to record its args.
+wait_for_steam() {
+  local i
+  for i in $(seq 1 50); do
+    [ -s "$TEST_ROOT/steam-args" ] && return 0
+    sleep 0.1
+  done
+  return 1
 }
 
 teardown() {
   rm -rf "$TEST_ROOT"
 }
 
+# Release layout:
+#   latest, v1.0.0, $PRE_TAG, pre-release-0.9.0-2026-01-01 -> CLI and GUI
+#   v0.16.0                                                 -> CLI only
+# Each binary prints "<name> <release>" so tests can tell releases apart.
 make_fixture() {
-  local arch bin
-  for arch in amd64 arm64; do
-    mkdir -p "$FIXTURE/releases/latest/download" "$FIXTURE/releases/download/v1.0.0"
+  local arch bin rel
+  for rel in latest v1.0.0 "$PRE_TAG" pre-release-0.9.0-2026-01-01 v0.16.0; do
+    local dir="$FIXTURE/releases/download/$rel"
+    [ "$rel" = "latest" ] && dir="$FIXTURE/releases/latest/download"
+    mkdir -p "$dir"
     for bin in protonup-rs protonup-rsui; do
-      (
-        cd "$TEST_ROOT" &&
-          printf '#!/bin/sh\necho %s\n' "$bin" > "$bin" &&
-          chmod +x "$bin" &&
-          tar -czf "$FIXTURE/releases/latest/download/${bin}-linux-${arch}.tar.gz" "$bin" &&
-          tar -czf "$FIXTURE/releases/download/v1.0.0/${bin}-linux-${arch}.tar.gz" "$bin"
-      )
+      [ "$rel" = "v0.16.0" ] && [ "$bin" = "protonup-rsui" ] && continue
+      for arch in amd64 arm64; do
+        (
+          cd "$TEST_ROOT" &&
+            printf '#!/bin/sh\necho %s %s\n' "$bin" "$rel" > "$bin" &&
+            chmod +x "$bin" &&
+            tar -czf "$dir/${bin}-linux-${arch}.tar.gz" "$bin"
+        )
+      done
     done
   done
 
-  mkdir -p "$FIXTURE/main/protonup-rsui/assets"
-  cat > "$FIXTURE/main/protonup-rsui/protonup-rsui.desktop" <<'EOF'
+  for rel in main "$PRE_TAG" pre-release-0.9.0-2026-01-01 v1.0.0; do
+    make_raw_fixture "$rel"
+  done
+
+  write_releases_json v0.16.0 "$PRE_TAG" pre-release-0.9.0-2026-01-01
+}
+
+make_raw_fixture() {
+  local ref="$1"
+  mkdir -p "$FIXTURE/$ref/protonup-rsui/assets"
+  cat > "$FIXTURE/$ref/protonup-rsui/protonup-rsui.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=ProtonUp-RS
@@ -80,9 +141,9 @@ Icon=protonup-rsui
 Terminal=false
 Categories=Utility;
 EOF
-  printf '256x256\n' > "$FIXTURE/main/protonup-rsui/assets/protonup-rs-logo_256.png"
-  printf '512x512\n' > "$FIXTURE/main/protonup-rsui/assets/protonup-rs-logo_512.png"
-  printf 'full\n'      > "$FIXTURE/main/protonup-rsui/assets/protonup-rs-logo.png"
+  printf '256x256\n' > "$FIXTURE/$ref/protonup-rsui/assets/protonup-rs-logo_256.png"
+  printf '512x512\n' > "$FIXTURE/$ref/protonup-rsui/assets/protonup-rs-logo_512.png"
+  printf 'full\n'      > "$FIXTURE/$ref/protonup-rsui/assets/protonup-rs-logo.png"
 }
 
 @test "prints help and exits 0" {
@@ -189,4 +250,160 @@ EOF
   [ ! -e "$BIN_DIR/protonup-rs" ]
   [ ! -e "$BIN_DIR/protonup-rsui" ]
   [ ! -e "$HOME/.local/share/applications/protonup-rsui.desktop" ]
+}
+
+# --- version / pre-release resolution ---------------------------------------
+
+@test "--version without 'v' resolves to the stable tag" {
+  run bash "$INSTALLER" --version 1.0.0 --cli --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [ "$("$BIN_DIR/protonup-rs")" = "protonup-rs v1.0.0" ]
+}
+
+@test "--version accepts a bare pre-release version" {
+  run bash "$INSTALLER" --version 1.0.0-rc4-2026-11-05 --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [ "$("$BIN_DIR/protonup-rs")" = "protonup-rs $PRE_TAG" ]
+  [ "$("$BIN_DIR/protonup-rsui")" = "protonup-rsui $PRE_TAG" ]
+  [ -f "$HOME/.local/share/applications/protonup-rsui.desktop" ]
+}
+
+@test "--version accepts a full pre-release tag" {
+  run bash "$INSTALLER" --version "$PRE_TAG" --gui --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [ "$("$BIN_DIR/protonup-rsui")" = "protonup-rsui $PRE_TAG" ]
+}
+
+@test "--pre-release installs the newest pre-release from the API" {
+  run bash "$INSTALLER" --pre-release --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Newest pre-release: $PRE_TAG"* ]]
+  [ "$("$BIN_DIR/protonup-rs")" = "protonup-rs $PRE_TAG" ]
+  [ "$("$BIN_DIR/protonup-rsui")" = "protonup-rsui $PRE_TAG" ]
+}
+
+@test "--pre-release fails when no pre-release is published" {
+  write_releases_json v0.16.0 v0.15.1
+  run bash "$INSTALLER" --pre-release --prefix "$BIN_DIR"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no published pre-release"* ]]
+  [ ! -e "$BIN_DIR/protonup-rs" ]
+}
+
+@test "--pre-release and --version are mutually exclusive" {
+  run bash "$INSTALLER" --pre-release --version v1.0.0 --prefix "$BIN_DIR"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot be used together"* ]]
+}
+
+@test "--version without a value fails" {
+  run bash "$INSTALLER" --version
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"requires a value"* ]]
+}
+
+# --- missing assets ----------------------------------------------------------
+
+@test "fails with 'GUI not found' and installs nothing when the release has no GUI" {
+  run bash "$INSTALLER" --version v0.16.0 --prefix "$BIN_DIR"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"GUI not found in release 'v0.16.0'"* ]]
+  [ ! -e "$BIN_DIR/protonup-rs" ]
+  [ ! -e "$BIN_DIR/protonup-rsui" ]
+}
+
+@test "--cli still works for a release without the GUI" {
+  run bash "$INSTALLER" --version v0.16.0 --cli --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [ "$("$BIN_DIR/protonup-rs")" = "protonup-rs v0.16.0" ]
+}
+
+# --- Steam -------------------------------------------------------------------
+
+@test "--add-to-steam sends the encoded desktop file URL to a running Steam" {
+  export HOME="$TEST_ROOT/home dir"
+  mkdir -p "$HOME"
+  touch "$TEST_ROOT/steam-running"
+
+  run bash "$INSTALLER" --gui --add-to-steam --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Added ProtonUp-RS to Steam."* ]]
+
+  local encoded="${HOME// /%20}/.local/share/applications/protonup-rsui.desktop"
+  encoded="${encoded//\//%2F}"
+  [ "$(cat "$TEST_ROOT/steam-args")" = "steam://addnonsteamgame/$encoded" ]
+  [ -f "$PROTONUP_STEAM_SENTINEL" ]
+}
+
+@test "--add-to-steam points the desktop Icon at the installed logo" {
+  touch "$TEST_ROOT/steam-running"
+  run bash "$INSTALLER" --gui --add-to-steam --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+
+  grep -q "^Icon=$HOME/.local/share/icons/hicolor/256x256/apps/protonup-rsui.png$" \
+    "$HOME/.local/share/applications/protonup-rsui.desktop"
+}
+
+@test "without --add-to-steam the desktop Icon stays a theme name" {
+  run bash "$INSTALLER" --gui --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  grep -q "^Icon=protonup-rsui$" "$HOME/.local/share/applications/protonup-rsui.desktop"
+  [ ! -e "$TEST_ROOT/steam-args" ]
+}
+
+@test "--add-to-steam starts Steam detached when it is not running" {
+  run bash "$INSTALLER" --gui --add-to-steam --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Steam is starting"* ]]
+  [[ "$output" == *"Add a Non-Steam Game"* ]]
+
+  wait_for_steam
+  [[ "$(cat "$TEST_ROOT/steam-args")" == steam://addnonsteamgame/* ]]
+}
+
+@test "--add-to-steam skips when the shortcut already exists" {
+  touch "$TEST_ROOT/steam-running"
+  mkdir -p "$HOME/.local/share/Steam/userdata/123/config"
+  printf '\0shortcuts\0\1exe\0"%s"\0' "$BIN_DIR/protonup-rsui" \
+    > "$HOME/.local/share/Steam/userdata/123/config/shortcuts.vdf"
+
+  run bash "$INSTALLER" --gui --add-to-steam --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"already in Steam"* ]]
+  [ ! -e "$TEST_ROOT/steam-args" ]
+}
+
+@test "--add-to-steam warns and still succeeds when Steam is not installed" {
+  export PROTONUP_STEAM_BIN="no-such-steam"
+  run bash "$INSTALLER" --gui --add-to-steam --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [ -x "$BIN_DIR/protonup-rsui" ]
+  [[ "$output" == *"was not found in PATH"* ]]
+  [[ "$output" == *"steam://addnonsteamgame/"* ]]
+}
+
+@test "--add-to-steam cannot be combined with --cli alone" {
+  run bash "$INSTALLER" --cli --add-to-steam --prefix "$BIN_DIR"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"needs the GUI"* ]]
+}
+
+@test "--add-to-steam cannot be combined with --no-desktop" {
+  run bash "$INSTALLER" --add-to-steam --no-desktop --prefix "$BIN_DIR"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--no-desktop"* ]]
+}
+
+@test "--uninstall --gui reminds about the Steam shortcut" {
+  run bash "$INSTALLER" --uninstall --gui --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"remove it from your Steam library"* ]]
+}
+
+@test "fails clearly and installs nothing when the desktop entry is missing" {
+  rm "$FIXTURE/$PRE_TAG/protonup-rsui/protonup-rsui.desktop"
+  run bash "$INSTALLER" --version "$PRE_TAG" --prefix "$BIN_DIR"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"desktop entry/icons not found at '$PRE_TAG'"* ]]
+  [ ! -e "$BIN_DIR/protonup-rs" ]
 }

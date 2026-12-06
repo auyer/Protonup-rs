@@ -341,3 +341,51 @@ bash scripts/gui_e2e_container.sh --rebuild # rebuild the image first
 
 The container mounts the repository read-only and keeps build artifacts and the cargo
 cache in named volumes, so your working tree is untouched and the second run is fast.
+
+---
+
+## Install script (`scripts/install.sh`)
+
+### Choosing a release
+
+- Default: `releases/latest`, which only covers stable releases.
+- `--pre-release`: asks `GET https://api.github.com/repos/auyer/protonup-rs/releases`
+  and takes the first `tag_name` starting with `pre-release-` (the API lists
+  newest first). Draft releases are not visible to this unauthenticated call.
+- `--version` takes a tag in any of these forms:
+
+| Input                              | Tag                                |
+|------------------------------------|------------------------------------|
+| `v0.16.0`, `0.16.0`                | `v0.16.0`                          |
+| `pre-release-1.0.0-rc4-2026-11-05` | `pre-release-1.0.0-rc4-2026-11-05` |
+| `1.0.0-rc4-2026-11-05` (ends in a date) | `pre-release-1.0.0-rc4-2026-11-05` |
+
+All archives, the desktop entry and the icons are downloaded before anything is
+installed. If the release has no archive for a requested app, the script exits
+with `GUI not found in release '<tag>'` (or `CLI ...`) and leaves the system
+untouched. The desktop entry and icons are read from raw GitHub at the same tag
+(`main` for `latest`).
+
+### Adding the GUI to Steam (`--add-to-steam`)
+
+The approach comes from
+[GloriousEggroll/steam-add-nonsteam-game](https://github.com/GloriousEggroll/steam-add-nonsteam-game).
+No code was copied from it; `install.sh` has its own short bash version:
+
+1. Create the sentinel file `/tmp/addnonsteamgamefile`. Steam only accepts the
+   request while it exists.
+2. Run `steam steam://addnonsteamgame/<percent-encoded path to protonup-rsui.desktop>`.
+   Steam reads the name and icon from the desktop file and writes `shortcuts.vdf`
+   itself, so no restart is needed. With this flag, the desktop file's `Icon=` is
+   set to the absolute path of the installed 256px logo, so Steam does not have
+   to resolve a theme icon name.
+3. If Steam is not running (`pgrep -x steam`), the command is started detached,
+   because it would otherwise become the Steam process and block the installer.
+
+The step is skipped if any `userdata/*/config/shortcuts.vdf` already contains the
+GUI binary or desktop file path. Missing Steam, Flatpak-only Steam and running as
+root print manual instructions; they do not fail the install.
+
+For tests, `PROTONUP_API_BASE`, `PROTONUP_STEAM_BIN` and `PROTONUP_STEAM_SENTINEL`
+override the API URL, the Steam launcher and the sentinel path (see
+`scripts/tests/install.bats`).

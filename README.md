@@ -144,16 +144,25 @@ curl -fsSL https://raw.githubusercontent.com/auyer/protonup-rs/main/scripts/inst
 bash install.sh
 ```
 
-By default it installs both the CLI (`protonup-rs`) and the GUI (`protonup-rsui`) for the current user (binaries to `~/.local/bin`, launcher to `~/.local/share/applications`). Useful options:
+By default it installs both the CLI (`protonup-rs`) and the GUI (`protonup-rsui`) for the current user (binaries to `~/.local/bin`, launcher to `~/.local/share/applications`).
+
+> **NOTE**: The GUI is currently only published in pre-releases. Add `--pre-release` to install it; installing the GUI from a release that does not ship it fails with "GUI not found".
+
+Useful options:
 
 ```bash
-bash install.sh --cli        # install only the CLI
-bash install.sh --gui        # install only the GUI
-bash install.sh --system     # install system-wide (uses sudo)
-bash install.sh --version v1.0.0
+bash install.sh --pre-release               # install the newest pre-release (includes the GUI)
+bash install.sh --version 1.0.0-rc4-2026-11-05   # a specific pre-release
+bash install.sh --version v0.16.0 --cli     # a specific stable release
+bash install.sh --cli                       # install only the CLI
+bash install.sh --gui                       # install only the GUI
+bash install.sh --pre-release --add-to-steam    # also add the GUI to Steam as a non-Steam game
+bash install.sh --system                    # install system-wide (uses sudo)
 bash install.sh --uninstall
-bash install.sh --help       # see all options
+bash install.sh --help                      # see all options
 ```
+
+`--add-to-steam` adds the GUI (with the ProtonUp-RS logo) to your Steam library without restarting Steam. If Steam is not running, the installer starts it. Flatpak Steam is not supported by this option; add the GUI manually with *Games > Add a Non-Steam Game to My Library*. Uninstalling does not remove the Steam shortcut. The method comes from [GloriousEggroll/steam-add-nonsteam-game](https://github.com/GloriousEggroll/steam-add-nonsteam-game).
 
 ### Or manually (multiple methods available)
 
@@ -212,7 +221,7 @@ Future improvements may include:
 - [x] Add Keyboard/Gamepad interaction
     - [x] Scroll with the right stick
     - [ ] Hold key to repeat action (or left stick)
-- [ ] Installer option to add to Steam
+- [x] Installer option to add to Steam
 
 
 ## Feedbacks & Contributing
