@@ -1,6 +1,8 @@
 # Protonup-rs
 
-Lib, CLI and GUI program to automate the installation and update of Linux Gaming Compatibility tools, like ProtonGE, Luxtorpeda, Boxtron and others.
+Lib, CLI and GUI (wip*, [#113](https://github.com/auyer/Protonup-rs/issues/113)) program to automate the installation and update of Linux Gaming Compatibility tools, like ProtonGE, Luxtorpeda, Boxtron and others.
+
+> * The GUI is open for testing. Check [github.com/auyer/Protonup-rs/issues/113](https://github.com/auyer/Protonup-rs/issues/113)
 
 [![Debian package rust-protonup-rs](https://img.shields.io/debian/v/rust-protonup-rs/sid)](https://tracker.debian.org/pkg/rust-protonup-rs)
 [![Crates.io](https://img.shields.io/crates/v/protonup-rs)](https://crates.io/crates/protonup-rs)
