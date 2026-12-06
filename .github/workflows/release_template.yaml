@@ -122,6 +122,10 @@ jobs:
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 #v3.0.3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          # Create the tag on the commit that was built. Without this, a new tag
+          # lands on the default branch (main), even for workflow_dispatch runs
+          # on another branch.
+          target_commitish: ${{ github.sha }}
           name: ${{ env.RELEASE_TITLE }}
           draft: true
           prerelease: ${{ env.PRE_RELEASE == 'true' }}
