@@ -166,7 +166,7 @@ bash install.sh --uninstall
 bash install.sh --help                      # see all options
 ```
 
-`--add-to-steam` adds the GUI (with the ProtonUp-RS logo) to your Steam library without restarting Steam. If Steam is not running, the installer starts it. Flatpak Steam is not supported by this option; add the GUI manually with *Games > Add a Non-Steam Game to My Library*. Uninstalling does not remove the Steam shortcut. The method comes from [GloriousEggroll/steam-add-nonsteam-game](https://github.com/GloriousEggroll/steam-add-nonsteam-game).
+`--add-to-steam` adds the GUI (with the ProtonUp-RS logo) to your Steam library without restarting Steam, and installs its library artwork (grid capsules, banner and logo). If Steam is not running, the installer starts it. Steam may need a restart to show the artwork. Flatpak Steam is not supported by this option; add the GUI manually with *Games > Add a Non-Steam Game to My Library*. Uninstalling does not remove the Steam shortcut. The method comes from [GloriousEggroll/steam-add-nonsteam-game](https://github.com/GloriousEggroll/steam-add-nonsteam-game).
 
 ### Or manually (multiple methods available)
 

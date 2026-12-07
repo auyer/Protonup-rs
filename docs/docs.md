@@ -408,6 +408,73 @@ The step is skipped if any `userdata/*/config/shortcuts.vdf` already contains th
 GUI binary or desktop file path. Missing Steam, Flatpak-only Steam and running as
 root print manual instructions; they do not fail the install.
 
-For tests, `PROTONUP_API_BASE`, `PROTONUP_STEAM_BIN` and `PROTONUP_STEAM_SENTINEL`
-override the API URL, the Steam launcher and the sentinel path (see
-`scripts/tests/install.bats`).
+#### Library artwork
+
+With `--add-to-steam`, the installer also downloads
+`protonup-rsui/assets/steam/*.png` from the release tag and copies them into
+`userdata/<user>/config/grid/`, named after the shortcut's app ID:
+
+| Source file    | Grid file          | Size      | Steam slot                          |
+|----------------|--------------------|-----------|-------------------------------------|
+| `portrait.png` | `<appid>p.png`     | 600×900   | Library grid capsule                |
+| `wide.png`     | `<appid>.png`      | 920×430   | Horizontal capsule ("Recent games") |
+| `hero.png`     | `<appid>_hero.png` | 3840×1240 | Banner on the game page (no text)   |
+| `logo.png`     | `<appid>_logo.png` | 905×675   | Transparent, drawn over the hero    |
+
+Steam assigns the app ID when it adds the shortcut, so the installer reads it
+from the binary `shortcuts.vdf` (no VDF parser needed):
+
+1. Find the byte offset of the GUI binary or desktop file path (`grep -obUaF`).
+2. Find the offsets of every `\x02appid` field. Steam writes `appid` first in
+   each entry, so the last one before the path belongs to the same entry.
+3. Read the 4 bytes after `\x02appid\x00` with `od` and combine them as a
+   little-endian unsigned 32-bit number.
+
+Steam writes `shortcuts.vdf` right after it adds the shortcut, so the installer
+polls for the entry: up to 30 s when Steam is running, 120 s when it had to start
+Steam (`PROTONUP_STEAM_WAIT` overrides both). If the entry does not show up, it
+prints how to re-run; re-running with `--add-to-steam` on an existing shortcut
+only installs the artwork. Releases without artwork print a warning and keep the
+icon-only shortcut. Steam may need a restart to show new artwork.
+
+For tests, `PROTONUP_API_BASE`, `PROTONUP_STEAM_BIN`, `PROTONUP_STEAM_SENTINEL`
+and `PROTONUP_STEAM_WAIT` override the API URL, the Steam launcher, the sentinel
+path and the wait time (see `scripts/tests/install.bats`).
+
+### Generating the Steam artwork (`scripts/generate_steam_artwork.sh`)
+
+The images above are committed; regenerate them when the logo changes:
+
+```bash
+bash scripts/generate_steam_artwork.sh            # writes protonup-rsui/assets/steam/
+bash scripts/generate_steam_artwork.sh --help     # --font, --weight, --out, --print-font
+```
+
+Each image is `protonup-rsui/assets/protonup-rs-logo.png` padded on Steam's dark
+blue (`#1b2838`), with "ProtonUp-RS" below it in light text (`#c7d5e0`). The hero
+has only a large faded logo, because Steam draws `logo.png` over it.
+Output is lossless 8-bit PNG (zlib level 9, adaptive filtering) with no
+metadata or timestamps, so re-running with the same font gives identical files.
+
+The text uses [Kibernetyk Mono](https://github.com/PavloKilko/KibernetykMono)
+(SIL Open Font License 1.1), Bold by default. The script looks for it in this order:
+
+1. `--font PATH`.
+2. A system install, through `fc-list` (matched by family name and weight).
+3. A previous download in `${XDG_CACHE_HOME:-~/.cache}/protonup-rs/fonts/<tag>/`.
+4. The latest GitHub release: the zip is found through the releases API,
+   downloaded, and extracted into the cache. The script prints its URL and SHA-256.
+
+The font itself is not committed. If it ever is, `OFL.txt` must be committed
+with it.
+
+Dependencies (Debian/Ubuntu):
+
+```bash
+sudo apt-get install imagemagick curl unzip fontconfig
+```
+
+ImageMagick 7 (`magick`) is required; Debian ships it from trixie and Ubuntu
+from 25.04. `fontconfig` is optional and only used to find a system font. The
+tests are in `scripts/tests/generate_steam_artwork.bats`; the rendering tests are
+skipped without ImageMagick 7 and the font (`KIBERNETYK_TEST_FONT=/path/to.ttf`).

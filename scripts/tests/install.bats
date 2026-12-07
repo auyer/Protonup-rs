@@ -43,10 +43,15 @@ cp "$src" "$out"
 EOF
   chmod +x "$FAKEBIN/curl"
 
-  # Fake steam: records its arguments, one per line.
+  # Fake steam: records its arguments, one per line. If a prepared
+  # shortcuts.vdf exists, "adds" the shortcut by installing it like Steam would.
   cat > "$FAKEBIN/steam" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$@" > "$TEST_ROOT/steam-args"
+if [ -f "$TEST_ROOT/steam-writes.vdf" ]; then
+  mkdir -p "\$HOME/.local/share/Steam/userdata/123/config"
+  cp "$TEST_ROOT/steam-writes.vdf" "\$HOME/.local/share/Steam/userdata/123/config/shortcuts.vdf"
+fi
 EOF
   chmod +x "$FAKEBIN/steam"
 
@@ -63,6 +68,8 @@ EOF
   export PROTONUP_RAW_BASE="file://$FIXTURE"
   export PROTONUP_API_BASE="file://$FIXTURE/api"
   export PROTONUP_STEAM_SENTINEL="$TEST_ROOT/addnonsteamgamefile"
+  # Do not wait for Steam to write shortcuts.vdf unless a test asks for it.
+  export PROTONUP_STEAM_WAIT=0
 
   make_fixture
 }
@@ -144,6 +151,27 @@ EOF
   printf '256x256\n' > "$FIXTURE/$ref/protonup-rsui/assets/protonup-rs-logo_256.png"
   printf '512x512\n' > "$FIXTURE/$ref/protonup-rsui/assets/protonup-rs-logo_512.png"
   printf 'full\n'      > "$FIXTURE/$ref/protonup-rsui/assets/protonup-rs-logo.png"
+  mkdir -p "$FIXTURE/$ref/protonup-rsui/assets/steam"
+  local art
+  for art in portrait wide hero logo; do
+    printf '%s\n' "$art" > "$FIXTURE/$ref/protonup-rsui/assets/steam/$art.png"
+  done
+}
+
+# Write a binary shortcuts.vdf to $1 with an unrelated entry (appid bytes
+# 01 02 03 04) followed by one whose Exe is $2 (appid bytes 78 56 34 b2,
+# i.e. 0xb2345678 = 2989774456).
+make_vdf() {
+  local out="$1" exe="$2"
+  mkdir -p "$(dirname "$out")"
+  {
+    printf '\x00shortcuts\x00'
+    printf '\x000\x00\x02appid\x00\x01\x02\x03\x04'
+    printf '\x01AppName\x00Other\x00\x01Exe\x00"/usr/bin/other"\x00\x08'
+    printf '\x001\x00\x02appid\x00\x78\x56\x34\xb2'
+    printf '\x01AppName\x00ProtonUp-RS\x00\x01Exe\x00"%s"\x00\x08' "$exe"
+    printf '\x08\x08'
+  } > "$out"
 }
 
 @test "prints help and exits 0" {
@@ -406,4 +434,89 @@ EOF
   [ "$status" -ne 0 ]
   [[ "$output" == *"desktop entry/icons not found at '$PRE_TAG'"* ]]
   [ ! -e "$BIN_DIR/protonup-rs" ]
+}
+
+# --- Steam artwork -----------------------------------------------------------
+
+GRID_USER_DIR() { printf '%s' "$HOME/.local/share/Steam/userdata/123/config/grid"; }
+
+assert_artwork_installed() {
+  local grid
+  grid="$(GRID_USER_DIR)"
+  [ "$(cat "$grid/2989774456p.png")" = "portrait" ]
+  [ "$(cat "$grid/2989774456.png")" = "wide" ]
+  [ "$(cat "$grid/2989774456_hero.png")" = "hero" ]
+  [ "$(cat "$grid/2989774456_logo.png")" = "logo" ]
+  # The unrelated shortcut gets nothing.
+  [ ! -e "$grid/67305985p.png" ]
+}
+
+@test "--add-to-steam installs artwork named after the new shortcut's app ID" {
+  touch "$TEST_ROOT/steam-running"
+  make_vdf "$TEST_ROOT/steam-writes.vdf" "$BIN_DIR/protonup-rsui"
+
+  run bash "$INSTALLER" --gui --add-to-steam --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"app ID 2989774456"* ]]
+  [[ "$output" == *"may need a restart"* ]]
+  assert_artwork_installed
+}
+
+@test "--add-to-steam waits for Steam to write shortcuts.vdf" {
+  export PROTONUP_STEAM_WAIT=5
+  make_vdf "$TEST_ROOT/steam-writes.vdf" "$BIN_DIR/protonup-rsui"
+  # Steam not running: the fake steam is started detached, like a cold start.
+  run bash "$INSTALLER" --gui --add-to-steam --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  assert_artwork_installed
+}
+
+@test "--add-to-steam installs artwork when the shortcut already exists" {
+  touch "$TEST_ROOT/steam-running"
+  make_vdf "$HOME/.local/share/Steam/userdata/123/config/shortcuts.vdf" "$BIN_DIR/protonup-rsui"
+
+  run bash "$INSTALLER" --gui --add-to-steam --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"already in Steam"* ]]
+  [ ! -e "$TEST_ROOT/steam-args" ]
+  assert_artwork_installed
+}
+
+@test "--add-to-steam matches a shortcut created from the desktop file path" {
+  touch "$TEST_ROOT/steam-running"
+  make_vdf "$HOME/.local/share/Steam/userdata/123/config/shortcuts.vdf" \
+    "$HOME/.local/share/applications/protonup-rsui.desktop"
+
+  run bash "$INSTALLER" --gui --add-to-steam --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  assert_artwork_installed
+}
+
+@test "--add-to-steam reports when the shortcut never shows up" {
+  touch "$TEST_ROOT/steam-running"
+  export PROTONUP_STEAM_WAIT=1
+  run bash "$INSTALLER" --gui --add-to-steam --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"artwork not applied yet"* ]]
+  [[ "$output" == *"Re-run this installer"* ]]
+  [ ! -d "$(GRID_USER_DIR)" ]
+}
+
+@test "--add-to-steam warns and continues when the release has no artwork" {
+  rm -r "$FIXTURE/main/protonup-rsui/assets/steam"
+  touch "$TEST_ROOT/steam-running"
+  make_vdf "$TEST_ROOT/steam-writes.vdf" "$BIN_DIR/protonup-rsui"
+
+  run bash "$INSTALLER" --gui --add-to-steam --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Steam artwork not found"* ]]
+  [[ "$output" == *"Added ProtonUp-RS to Steam."* ]]
+  [ ! -d "$(GRID_USER_DIR)" ]
+}
+
+@test "artwork is not downloaded without --add-to-steam" {
+  rm -r "$FIXTURE/main/protonup-rsui/assets/steam"
+  run bash "$INSTALLER" --gui --prefix "$BIN_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"artwork"* ]]
 }

@@ -250,7 +250,27 @@ fetch_gui_desktop() {
   if [ "$ADD_TO_STEAM" = "1" ]; then
     # Steam does not reliably resolve icon theme names, so point it at the file.
     rewrite_icon "$tmp/$bin.desktop" "$ICON_DIR/256x256/apps/$bin.png"
+    fetch_steam_artwork
   fi
+}
+
+# Steam library artwork, made by scripts/generate_steam_artwork.sh.
+# Format: <file in assets/steam>:<grid file suffix after the appid>.
+STEAM_ARTWORK="portrait.png:p.png wide.png:.png hero.png:_hero.png logo.png:_logo.png"
+STEAM_ARTWORK_OK=0
+
+# Optional: older releases have no artwork, so warn instead of failing.
+fetch_steam_artwork() {
+  local raw_base="${RAW_BASE}/${REF}/protonup-rsui/assets/steam" pair src
+  mkdir -p "$tmp/steam"
+  for pair in $STEAM_ARTWORK; do
+    src="${pair%%:*}"
+    if ! download "${raw_base}/${src}" "$tmp/steam/$src" 2>/dev/null; then
+      warn "warning: Steam artwork not found at '$REF'; the Steam shortcut will only have an icon."
+      return 0
+    fi
+  done
+  STEAM_ARTWORK_OK=1
 }
 
 place_gui_desktop() {
@@ -286,6 +306,11 @@ steam_manual_instructions() {
 
 # Return 0 if any local Steam user already has a shortcut for the GUI.
 steam_shortcut_exists() {
+  [ -n "$(steam_shortcut_files)" ]
+}
+
+# Print each distinct shortcuts.vdf that contains the GUI binary or desktop path.
+steam_shortcut_files() {
   local root vdf
   for root in \
     "$HOME/.local/share/Steam/userdata" \
@@ -295,11 +320,61 @@ steam_shortcut_exists() {
     for vdf in "$root"/*/config/shortcuts.vdf; do
       [ -f "$vdf" ] || continue
       if grep -qaF -e "$BIN_DIR/protonup-rsui" -e "$APP_DIR/protonup-rsui.desktop" "$vdf"; then
-        return 0
+        readlink -f "$vdf"
       fi
     done
+  done | sort -u
+}
+
+# Print "<config dir>\t<appid>" for every shortcut entry pointing at the GUI.
+#
+# shortcuts.vdf is binary KeyValues. Each entry starts with
+# "\x02appid\x00" followed by the app ID as a little-endian uint32, and the
+# entry's Exe/StartDir/... strings come after it. So the app ID of a matching
+# path is the last "\x02appid" field before the path's byte offset.
+steam_shortcut_appids() {
+  local vdf path_off id_off appid_off b0 b1 b2 b3
+  while IFS= read -r vdf; do
+    [ -n "$vdf" ] || continue
+    while IFS=: read -r path_off _; do
+      appid_off=""
+      while IFS=: read -r id_off _; do
+        [ "$id_off" -lt "$path_off" ] && appid_off="$id_off"
+      done < <(LC_ALL=C grep -obUaF $'\x02appid' "$vdf")
+      [ -n "$appid_off" ] || continue
+      # Skip "\x02appid\x00" (7 bytes), then read the 4 value bytes.
+      read -r b0 b1 b2 b3 < <(od -An -tu1 -j "$(( appid_off + 7 ))" -N 4 "$vdf")
+      [ -n "${b3:-}" ] || continue
+      printf '%s\t%s\n' "$(dirname "$vdf")" "$(( b0 + (b1 << 8) + (b2 << 16) + (b3 << 24) ))"
+    done < <(LC_ALL=C grep -obUaF -e "$BIN_DIR/protonup-rsui" -e "$APP_DIR/protonup-rsui.desktop" "$vdf")
+  done < <(steam_shortcut_files) | sort -u
+}
+
+# Copy the artwork into grid/ for each user with the shortcut. Steam writes
+# shortcuts.vdf right after adding the shortcut, so wait for the entry first.
+install_steam_artwork() {
+  local wait="$1" entries="" i cfg appid pair
+  [ "$STEAM_ARTWORK_OK" = "1" ] || return 0
+
+  for (( i = 0; i <= wait; i++ )); do
+    entries="$(steam_shortcut_appids)"
+    [ -n "$entries" ] && break
+    [ "$i" -lt "$wait" ] && sleep 1
   done
-  return 1
+  if [ -z "$entries" ]; then
+    warn "warning: Steam artwork not applied yet: the shortcut did not show up in shortcuts.vdf within ${wait}s."
+    info "Re-run this installer with --add-to-steam once ProtonUp-RS shows in Steam to apply it."
+    return 0
+  fi
+
+  while IFS=$'\t' read -r cfg appid; do
+    mkdir -p "$cfg/grid"
+    for pair in $STEAM_ARTWORK; do
+      install -m 644 "$tmp/steam/${pair%%:*}" "$cfg/grid/${appid}${pair#*:}"
+    done
+    info "Installed Steam artwork to $cfg/grid (app ID $appid)."
+  done <<< "$entries"
+  info "Steam may need a restart to show the new artwork."
 }
 
 # Add the GUI to the Steam library as a non-Steam game.
@@ -330,6 +405,7 @@ add_to_steam() {
 
   if steam_shortcut_exists; then
     ok "ProtonUp-RS is already in Steam, skipping."
+    install_steam_artwork 0
     return 0
   fi
 
@@ -343,6 +419,7 @@ add_to_steam() {
   if pgrep -x steam >/dev/null 2>&1; then
     if "$steam" "$url" >/dev/null 2>&1; then
       ok "Added ProtonUp-RS to Steam."
+      install_steam_artwork "${PROTONUP_STEAM_WAIT:-30}"
     else
       warn "warning: Steam did not accept the request."
       steam_manual_instructions "$url"
@@ -358,6 +435,8 @@ add_to_steam() {
     ok "Steam is starting and will add ProtonUp-RS to your library."
     info "If it does not show up once Steam has started:"
     steam_manual_instructions "$url"
+    # A cold Steam start (with updates) takes longer than a running client.
+    install_steam_artwork "${PROTONUP_STEAM_WAIT:-120}"
   fi
 }
 
