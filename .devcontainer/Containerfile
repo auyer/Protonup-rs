@@ -10,9 +10,9 @@ RUN apt update && \
     clang \
     git \
     curl \
-    bats \
-    shellcheck \
     go-md2man \
+    bats shellcheck \
+    imagemagick fontconfig unzip \
     # building the UI
     libudev-dev \
     libwayland-dev \
