@@ -8,6 +8,7 @@ use crate::state::ProtonupGui;
 pub(crate) const HEADER_HEIGHT: f32 = 44.0;
 
 pub mod action_bar;
+pub mod app_not_detected;
 pub mod changelog;
 pub mod confirm_reinstall;
 pub mod custom_location;

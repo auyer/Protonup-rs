@@ -13,6 +13,18 @@ use crate::message::{
 };
 use crate::state::ProtonupGui;
 
+/// Maps the result of [`ProtonupGui::detect_app_and_fetch_tools`] to the
+/// message that shows it.
+fn detection_result_message(
+    result: Result<(AppInstallations, Vec<CompatTool>), crate::state::DetectError>,
+) -> Message {
+    match result {
+        Ok((app_inst, _tools)) => Message::AppInstallationDetected(app_inst),
+        Err(crate::state::DetectError::NotInstalled(app)) => Message::AppNotDetected(app),
+        Err(error) => Message::SelectionError(error.to_string()),
+    }
+}
+
 /// Applies `message`, then keeps the focus cursor valid for the new view.
 pub(crate) fn handle(state: &mut ProtonupGui, message: Message) -> Task<Message> {
     let task = handle_message(state, message);
@@ -27,25 +39,14 @@ fn handle_message(state: &mut ProtonupGui, message: Message) -> Task<Message> {
         Message::AppsScanned(apps) => {
             state.detected_apps = apps;
             state.scan_complete = true;
-            if state.detected_apps.is_empty() {
-                state.global_status = "No compatible apps detected".to_string();
-            } else {
-                state.global_status = format!(
-                    "Detected: {}",
-                    state
-                        .detected_apps
-                        .iter()
-                        .map(|a| a.to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-            }
+            state.global_status = state.detected_apps_summary();
             Task::none()
         }
 
         Message::SelectQuickUpdate => {
             state.app_mode = AppMode::QuickUpdate;
             state.mode = GuiMode::QuickUpdate;
+            state.app_not_detected = None;
             state.selection_step = SelectionStep::Downloading;
             state.download_started = true;
             state.global_progress = 0.0;
@@ -65,13 +66,11 @@ fn handle_message(state: &mut ProtonupGui, message: Message) -> Task<Message> {
             state.app_mode = AppMode::DownloadForSteam;
             state.mode = GuiMode::DownloadForSteam;
             state.selection_step = SelectionStep::SelectingTools;
+            state.app_not_detected = None;
             state.global_status = "Detecting Steam installation...".to_string();
             Task::perform(
                 ProtonupGui::detect_app_and_fetch_tools(App::Steam),
-                |result| match result {
-                    Ok((app_inst, _tools)) => Message::AppInstallationDetected(app_inst),
-                    Err(e) => Message::SelectionError(e),
-                },
+                detection_result_message,
             )
         }
 
@@ -79,19 +78,18 @@ fn handle_message(state: &mut ProtonupGui, message: Message) -> Task<Message> {
             state.app_mode = AppMode::DownloadForLutris;
             state.mode = GuiMode::DownloadForLutris;
             state.selection_step = SelectionStep::SelectingTools;
+            state.app_not_detected = None;
             state.global_status = "Detecting Lutris installation...".to_string();
             Task::perform(
                 ProtonupGui::detect_app_and_fetch_tools(App::Lutris),
-                |result| match result {
-                    Ok((app_inst, _tools)) => Message::AppInstallationDetected(app_inst),
-                    Err(e) => Message::SelectionError(e),
-                },
+                detection_result_message,
             )
         }
 
         Message::SelectCheckWhatsNew => {
             state.app_mode = AppMode::CheckWhatsNew;
             state.mode = GuiMode::CheckWhatsNew;
+            state.app_not_detected = None;
             state.selection_step = SelectionStep::SelectingTools;
             state.app_installation = None;
             state.available_tools = libprotonup::sources::CompatTools.clone();
@@ -101,7 +99,25 @@ fn handle_message(state: &mut ProtonupGui, message: Message) -> Task<Message> {
             Task::none()
         }
 
+        Message::AppNotDetected(app) => {
+            // Ignore a late result for an app the user already moved away from.
+            let expected_mode = match app {
+                App::Steam => AppMode::DownloadForSteam,
+                App::Lutris => AppMode::DownloadForLutris,
+                App::Custom(_) => return Task::none(),
+            };
+            if state.app_mode != expected_mode {
+                return Task::none();
+            }
+
+            state.app_not_detected = Some(app);
+            state.selection_step = SelectionStep::Initial;
+            state.global_status = state.detected_apps_summary();
+            Task::none()
+        }
+
         Message::AppInstallationDetected(app_inst) => {
+            state.app_not_detected = None;
             state.app_installation = Some(app_inst.clone());
             let tools = CompatTool::sources_for_app(&app_inst.as_app());
             state.available_tools = tools;
@@ -378,6 +394,7 @@ fn handle_message(state: &mut ProtonupGui, message: Message) -> Task<Message> {
         Message::SelectDownloadForCustom => {
             state.app_mode = AppMode::DownloadForCustom;
             state.mode = GuiMode::DownloadForCustom;
+            state.app_not_detected = None;
             state.selection_step = SelectionStep::Initial;
             state.custom_path_input = std::env::current_dir()
                 .map(|p| p.to_string_lossy().to_string())
@@ -413,6 +430,7 @@ fn handle_message(state: &mut ProtonupGui, message: Message) -> Task<Message> {
         Message::SelectManageInstallations => {
             state.app_mode = AppMode::ManageInstallations;
             state.mode = GuiMode::ManageInstallations;
+            state.app_not_detected = None;
             state.manage_status = "Scanning for installed versions...".to_string();
             state.manage_error = None;
 

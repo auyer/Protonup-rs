@@ -93,6 +93,28 @@ pub(crate) struct ProtonupGui {
     pub steam_running: Option<bool>,
     /// Current phase of the blinking Steam restart warning.
     pub steam_warning_blink_on: bool,
+
+    /// The app the user chose to download for, when it is not installed.
+    /// Shown in the main pane instead of the tool list.
+    pub app_not_detected: Option<App>,
+}
+
+/// Why [`ProtonupGui::detect_app_and_fetch_tools`] failed.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum DetectError {
+    /// The app has no native or Flatpak installation.
+    NotInstalled(App),
+    /// The app is installed, but no compatibility tool supports it.
+    NoTools,
+}
+
+impl std::fmt::Display for DetectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotInstalled(app) => write!(f, "{app} installation not found"),
+            Self::NoTools => write!(f, "No compatible tools found"),
+        }
+    }
 }
 
 /// What the header shows while input diagnostics are on.
@@ -251,6 +273,7 @@ impl Default for ProtonupGui {
             debug_input: crate::input::debug_input_enabled().then(DebugInput::default),
             steam_running: None,
             steam_warning_blink_on: true,
+            app_not_detected: None,
         }
     }
 }
@@ -390,6 +413,8 @@ impl ProtonupGui {
         self.steam_running = None;
         self.steam_warning_blink_on = true;
 
+        self.app_not_detected = None;
+
         self.focus = FocusState::default();
     }
 
@@ -480,19 +505,35 @@ impl ProtonupGui {
         ])
     }
 
+    /// Header text summarizing the apps found by the startup scan.
+    pub fn detected_apps_summary(&self) -> String {
+        if self.detected_apps.is_empty() {
+            return "No compatible apps detected".to_string();
+        }
+
+        format!(
+            "Detected: {}",
+            self.detected_apps
+                .iter()
+                .map(|a| a.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
     pub async fn detect_app_and_fetch_tools(
         app: App,
-    ) -> Result<(AppInstallations, Vec<CompatTool>), String> {
+    ) -> Result<(AppInstallations, Vec<CompatTool>), DetectError> {
         let installations = app.detect_installation_method().await;
         if installations.is_empty() {
-            return Err(format!("{} installation not found", app));
+            return Err(DetectError::NotInstalled(app));
         }
 
         let app_inst = installations[0].clone();
 
         let tools = CompatTool::sources_for_app(&app);
         if tools.is_empty() {
-            return Err("No compatible tools found".to_string());
+            return Err(DetectError::NoTools);
         }
 
         Ok((app_inst, tools))

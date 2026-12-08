@@ -9,6 +9,7 @@ mod tests {
     use iced::{Settings, Size};
     use iced_test::selector::Candidate;
     use iced_test::{Error, Simulator, simulator};
+    use libprotonup::apps::App;
     use libprotonup::downloads::Release;
     use libprotonup::sources::{CompatTool, Forge, ToolType};
     use std::path::PathBuf;
@@ -81,6 +82,7 @@ mod tests {
             ui_scale: 1.0,
             steam_running: None,
             steam_warning_blink_on: true,
+            app_not_detected: None,
         }
     }
 
@@ -271,6 +273,7 @@ mod tests {
             ui_scale: 1.0,
             steam_running: None,
             steam_warning_blink_on: true,
+            app_not_detected: None,
         };
         let mut ui = simulator(crate::views::app_view(&model));
 
@@ -327,6 +330,151 @@ mod tests {
         );
 
         assert!(model.global_status.contains("test error"));
+    }
+
+    //
+    // App not detected (Download for Steam/Lutris without the app installed)
+    //
+
+    fn model_after_choosing(app_mode: AppMode, mode: GuiMode) -> ProtonupGui {
+        let mut model = ready_model();
+        model.app_mode = app_mode;
+        model.mode = mode;
+        model.selection_step = SelectionStep::SelectingTools;
+        model
+    }
+
+    #[test]
+    fn app_not_detected_text_matches_spec() {
+        use crate::views::app_not_detected::{REPO_URL, headline, report_line};
+
+        assert_eq!(REPO_URL, "https://github.com/auyer/protonup-rs");
+        assert_eq!(
+            headline(&App::Lutris),
+            "Lutris not detected. Choose other or use \"Custom Location\" instead."
+        );
+        assert_eq!(
+            report_line(),
+            "Is this a bug? Report in https://github.com/auyer/protonup-rs"
+        );
+    }
+
+    #[test]
+    fn detection_not_installed_maps_to_app_not_detected() {
+        let mut model = model_after_choosing(AppMode::DownloadForSteam, GuiMode::DownloadForSteam);
+        model.global_status = "Detecting Steam installation...".to_string();
+
+        let _ = crate::update::handle(&mut model, Message::AppNotDetected(App::Steam));
+
+        assert_eq!(model.app_not_detected, Some(App::Steam));
+        assert_eq!(model.selection_step, SelectionStep::Initial);
+        // The header goes back to the scan summary instead of an error.
+        assert_eq!(model.global_status, model.detected_apps_summary());
+        assert!(model.global_status.starts_with("Detected: Steam"));
+    }
+
+    #[test]
+    fn late_app_not_detected_for_another_app_is_ignored() {
+        let mut model =
+            model_after_choosing(AppMode::DownloadForLutris, GuiMode::DownloadForLutris);
+
+        let _ = crate::update::handle(&mut model, Message::AppNotDetected(App::Steam));
+
+        assert_eq!(model.app_not_detected, None);
+        assert_eq!(model.selection_step, SelectionStep::SelectingTools);
+    }
+
+    #[test]
+    fn choosing_another_sidebar_option_clears_app_not_detected() {
+        let selections = [
+            Message::SelectDownloadForSteam,
+            Message::SelectDownloadForLutris,
+            Message::SelectDownloadForCustom,
+            Message::SelectCheckWhatsNew,
+            Message::SelectManageInstallations,
+            Message::SelectQuickUpdate,
+            Message::BackToInitial,
+        ];
+
+        for selection in selections {
+            let label = format!("{selection:?}");
+            let mut model =
+                model_after_choosing(AppMode::DownloadForLutris, GuiMode::DownloadForLutris);
+            let _ = crate::update::handle(&mut model, Message::AppNotDetected(App::Lutris));
+            assert!(model.app_not_detected.is_some());
+
+            let _ = crate::update::handle(&mut model, selection);
+
+            assert_eq!(model.app_not_detected, None, "{label}");
+        }
+    }
+
+    #[test]
+    fn app_installation_detected_clears_app_not_detected() {
+        let mut model = model_after_choosing(AppMode::DownloadForSteam, GuiMode::DownloadForSteam);
+        model.app_not_detected = Some(App::Steam);
+
+        let _ = crate::update::handle(
+            &mut model,
+            Message::AppInstallationDetected(AppInstallations::Steam),
+        );
+
+        assert_eq!(model.app_not_detected, None);
+    }
+
+    #[test]
+    fn view_shows_app_not_detected_message_instead_of_initializing() -> Result<(), Error> {
+        use crate::views::app_not_detected::{headline, report_line};
+
+        for (app, app_mode, mode) in [
+            (
+                App::Steam,
+                AppMode::DownloadForSteam,
+                GuiMode::DownloadForSteam,
+            ),
+            (
+                App::Lutris,
+                AppMode::DownloadForLutris,
+                GuiMode::DownloadForLutris,
+            ),
+        ] {
+            let mut model = model_after_choosing(app_mode, mode);
+            let _ = crate::update::handle(&mut model, Message::AppNotDetected(app.clone()));
+
+            let mut ui = simulator(crate::views::app_view(&model));
+            assert!(ui.find(headline(&app).as_str()).is_ok(), "{app}");
+            assert!(ui.find(report_line().as_str()).is_ok(), "{app}");
+            assert!(ui.find("Initializing...").is_err(), "{app}");
+            assert!(
+                ui.find("Steam installation not found").is_err()
+                    && ui.find("Lutris installation not found").is_err(),
+                "{app}: the old header error must be gone"
+            );
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn app_not_detected_view_keeps_navigation_on_the_sidebar() {
+        let mut model = model_after_choosing(AppMode::DownloadForSteam, GuiMode::DownloadForSteam);
+        model.focus.focus_pane(crate::Pane::Main);
+
+        let _ = crate::update::handle(&mut model, Message::AppNotDetected(App::Steam));
+
+        // The message has nothing to focus, so focus falls back to the sidebar.
+        assert!(pane_grid(&model, crate::Pane::Main).is_empty());
+        assert!(pane_grid(&model, crate::Pane::Actions).is_empty());
+        assert_eq!(model.focus.pane, crate::Pane::Sidebar);
+
+        // And Custom Location is still reachable from the sidebar.
+        let sidebar = pane_grid(&model, crate::Pane::Sidebar);
+        assert!(
+            sidebar
+                .iter()
+                .flatten()
+                .any(|option| matches!(option.message, Message::SelectDownloadForCustom))
+        );
     }
 
     #[test]

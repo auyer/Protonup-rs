@@ -18,6 +18,8 @@ pub(crate) enum Message {
     SelectCheckWhatsNew,
 
     AppInstallationDetected(AppInstallations),
+    /// The app chosen in "Download for Steam/Lutris" is not installed.
+    AppNotDetected(libprotonup::apps::App),
     /// Selects a tool and immediately advances (list-button click).
     ToolChosen(usize),
     ToolSelectionConfirmed,

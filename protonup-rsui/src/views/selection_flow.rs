@@ -6,8 +6,8 @@ use crate::state::ProtonupGui;
 
 use super::action_bar::Action;
 use super::{
-    confirm_reinstall, custom_location, download_progress, manage_installations, quick_update,
-    tool_selection, tool_variant_selection, version_selection,
+    app_not_detected, confirm_reinstall, custom_location, download_progress, manage_installations,
+    quick_update, tool_selection, tool_variant_selection, version_selection,
 };
 
 /// The action bar for the current state.
@@ -95,7 +95,10 @@ fn view_selection_flow(state: &ProtonupGui) -> Element<'_, Message> {
     }
 
     match &state.selection_step {
-        SelectionStep::Initial => text("Initializing...").size(14).into(),
+        SelectionStep::Initial => match &state.app_not_detected {
+            Some(app) => app_not_detected::view(app),
+            None => text("Initializing...").size(14).into(),
+        },
         SelectionStep::SelectingTools => tool_selection::view(state),
         SelectionStep::SelectingVersions => version_selection::view(state),
         SelectionStep::SelectingArchitecture => tool_variant_selection::view(state),
