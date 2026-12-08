@@ -115,6 +115,14 @@ impl FocusState {
         self.engaged = true;
     }
 
+    /// Hides focus highlighting while the mouse or touchscreen is in use.
+    ///
+    /// The cursor position is kept, so the next navigation input shows the
+    /// highlight where it was without moving it.
+    pub fn disengage(&mut self) {
+        self.engaged = false;
+    }
+
     /// Re-anchors the focus cursor after the visible layout changed.
     ///
     /// Views call this whenever they advance to another step so the highlight
@@ -555,6 +563,10 @@ impl ProtonupGui {
         subscriptions.push(
             iced::keyboard::listen().filter_map(|event| crate::input::keyboard_to_message(&event)),
         );
+
+        // Mouse/touch presses hide the focus highlight (captured events
+        // included, since buttons capture the clicks they handle).
+        subscriptions.push(iced::event::listen_with(crate::input::pointer_to_message));
 
         // Gamepad support runs in a background task so the UI thread never
         // blocks on `Gilrs` initialization or event polling.

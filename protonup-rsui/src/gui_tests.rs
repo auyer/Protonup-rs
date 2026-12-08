@@ -2444,10 +2444,99 @@ mod tests {
         model.focus.pane = crate::Pane::Main;
         model.focus.row = 2;
 
-        // Tools disappear (e.g. reload); moving must not panic and must clamp.
+        // Tools disappear (e.g. reload); moving must not panic, and instead of
+        // dead-ending on the empty pane it jumps to one with options.
         model.available_tools.clear();
         apply_nav_action(&mut model, crate::NavAction::MoveDown);
-        assert!(focused_option(&model).is_none());
+        assert_ne!(model.focus.pane, crate::Pane::Main);
+        assert!(focused_option(&model).is_some());
+    }
+
+    #[test]
+    fn click_into_view_with_empty_focused_pane_keeps_dpad_working() {
+        // Regression (Steam Deck): focus sat in the Main pane, then a mouse /
+        // touch click switched to a view whose Main pane has no options. The
+        // highlight vanished and the d-pad did nothing until L1/R1.
+        let mut model = model_in_tool_selection();
+        model.focus.engaged = true;
+        model.focus.pane = crate::Pane::Main;
+        model.focus.row = 2;
+
+        // Clicks bypass navigation and dispatch the button's message directly.
+        let _ = crate::update::handle(&mut model, Message::SelectManageInstallations);
+        assert!(
+            crate::input::focused_option(&model).is_some(),
+            "focus should be repaired onto an existing option, got {:?}",
+            model.focus
+        );
+
+        // The repaired pane is the one-row action bar, so use Right (moves
+        // along the row or wraps to the next pane).
+        let before = model.focus;
+        let _ = crate::update::handle(&mut model, Message::Nav(crate::NavAction::MoveRight));
+        assert_ne!(model.focus, before, "the d-pad should move the focus");
+        assert!(crate::input::focused_option(&model).is_some());
+    }
+
+    #[test]
+    fn repair_focus_clamps_cursor_into_shorter_list() {
+        let mut model = model_in_tool_selection();
+        model.focus.engaged = true;
+        model.focus.pane = crate::Pane::Main;
+        model.focus.row = 2;
+
+        model.available_tools.truncate(1);
+        crate::input::repair_focus(&mut model);
+
+        assert_eq!(model.focus.pane, crate::Pane::Main);
+        assert_eq!((model.focus.row, model.focus.col), (0, 0));
+    }
+
+    #[test]
+    fn pointer_input_hides_highlight_until_next_navigation() {
+        let mut model = model_in_tool_selection();
+        model.focus.engaged = true;
+        model.focus.pane = crate::Pane::Main;
+        model.focus.row = 1;
+
+        let _ = crate::update::handle(&mut model, Message::PointerUsed);
+        assert!(
+            !model.focus.engaged,
+            "pointer input should hide the highlight"
+        );
+
+        // The next navigation input only shows the highlight where it was.
+        let _ = crate::update::handle(&mut model, Message::Nav(crate::NavAction::MoveDown));
+        assert!(model.focus.engaged);
+        assert_eq!((model.focus.pane, model.focus.row), (crate::Pane::Main, 1));
+    }
+
+    #[test]
+    fn only_pointer_presses_count_as_pointer_input() {
+        use iced::{Point, event, mouse, touch, window};
+        let map =
+            |e| crate::input::pointer_to_message(e, event::Status::Captured, window::Id::unique());
+
+        assert!(matches!(
+            map(iced::Event::Mouse(mouse::Event::ButtonPressed(
+                mouse::Button::Left
+            ))),
+            Some(Message::PointerUsed)
+        ));
+        assert!(matches!(
+            map(iced::Event::Touch(touch::Event::FingerPressed {
+                id: touch::Finger(0),
+                position: Point::ORIGIN,
+            })),
+            Some(Message::PointerUsed)
+        ));
+        // Compositors may warp the cursor; motion alone must not hide focus.
+        assert!(
+            map(iced::Event::Mouse(mouse::Event::CursorMoved {
+                position: Point::ORIGIN
+            }))
+            .is_none()
+        );
     }
 
     #[test]

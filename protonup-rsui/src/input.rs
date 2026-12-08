@@ -70,6 +70,26 @@ pub(crate) fn keyboard_to_message(event: &keyboard::Event) -> Option<Message> {
     Some(Message::Nav(action))
 }
 
+/// Maps a raw runtime event to [`Message::PointerUsed`] when it is a mouse
+/// or touch interaction.
+///
+/// Only presses and wheel scrolls count: cursor motion alone can be
+/// synthesized by the compositor (e.g. gamescope warping the cursor) and must
+/// not hide the controller highlight.
+pub(crate) fn pointer_to_message(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    use iced::{mouse, touch};
+
+    match event {
+        iced::Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. })
+        | iced::Event::Touch(touch::Event::FingerPressed { .. }) => Some(Message::PointerUsed),
+        _ => None,
+    }
+}
+
 /// Maps a just-pressed gamepad button to a navigation message.
 pub(crate) fn gamepad_to_message(button: Button) -> Option<Message> {
     let action = match button {
@@ -374,6 +394,30 @@ pub(crate) fn focus_pane_cycled(state: &mut ProtonupGui, forward: bool) {
     state.focus.col = 0;
 }
 
+/// Keeps the focus cursor on an option that exists in the current view.
+///
+/// Views can change without any navigation input (mouse/touch clicks, async
+/// results), which may leave the cursor on a pane that is now empty or past
+/// the end of a shorter list. That hides the highlight and makes directional
+/// input do nothing, so after every update the cursor is moved to the next
+/// active pane and clamped into its grid.
+pub(crate) fn repair_focus(state: &mut ProtonupGui) {
+    if !pane_is_active(state, state.focus.pane) {
+        focus_pane_cycled(state, true);
+    }
+
+    let grid = pane_grid(state, state.focus.pane);
+    let Some(last_row) = grid.len().checked_sub(1) else {
+        // No pane has any option at all; nothing to clamp to.
+        return;
+    };
+
+    let row = state.focus.row.min(last_row);
+    let last_col = grid[row].len().saturating_sub(1);
+    state.focus.row = row;
+    state.focus.col = state.focus.col.min(last_col);
+}
+
 /// Whether a `Select` on the current focus should focus a text input instead
 /// of dispatching a message.
 pub(crate) fn focused_widget_focus(state: &ProtonupGui) -> Option<iced::widget::Id> {
@@ -391,6 +435,9 @@ fn move_focus(state: &mut ProtonupGui, action: NavAction) {
     // since the last move, e.g. when a list finished loading).
     let rows = grid.len();
     if rows == 0 {
+        // The focused pane has nothing to navigate (e.g. a click switched to a
+        // view where it is empty): jump to a pane that does.
+        focus_pane_cycled(state, true);
         return;
     }
     let row = focus.row.min(rows - 1);

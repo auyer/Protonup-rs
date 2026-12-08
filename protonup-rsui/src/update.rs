@@ -13,7 +13,14 @@ use crate::message::{
 };
 use crate::state::ProtonupGui;
 
+/// Applies `message`, then keeps the focus cursor valid for the new view.
 pub(crate) fn handle(state: &mut ProtonupGui, message: Message) -> Task<Message> {
+    let task = handle_message(state, message);
+    crate::input::repair_focus(state);
+    task
+}
+
+fn handle_message(state: &mut ProtonupGui, message: Message) -> Task<Message> {
     match message {
         Message::ScanApps => Task::perform(list_installed_apps(), Message::AppsScanned),
 
@@ -513,6 +520,11 @@ pub(crate) fn handle(state: &mut ProtonupGui, message: Message) -> Task<Message>
             ),
             None => Task::none(),
         },
+
+        Message::PointerUsed => {
+            state.focus.disengage();
+            Task::none()
+        }
 
         Message::GamepadUnavailable => {
             state.gamepads_unavailable = true;

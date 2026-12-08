@@ -81,6 +81,9 @@ pub(crate) enum Message {
     },
     /// The gamepad backend could not be initialized; controller support is disabled.
     GamepadUnavailable,
+    /// The mouse or touchscreen was used: hide the keyboard/controller
+    /// highlight until the next navigation input.
+    PointerUsed,
     /// Toggle the keyboard shortcuts help panel.
     ToggleKeyboardShortcuts,
     /// Toggle the controller shortcuts help panel.
