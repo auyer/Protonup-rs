@@ -78,6 +78,7 @@ mod tests {
             show_controller_shortcuts: false,
             gamepads_unavailable: false,
             debug_input: None,
+            ui_scale: 1.0,
             steam_running: None,
             steam_warning_blink_on: true,
         }
@@ -267,6 +268,7 @@ mod tests {
             show_controller_shortcuts: false,
             gamepads_unavailable: false,
             debug_input: None,
+            ui_scale: 1.0,
             steam_running: None,
             steam_warning_blink_on: true,
         };
@@ -2546,24 +2548,71 @@ mod tests {
     }
 
     #[test]
-    fn debug_input_header_keeps_last_press_over_cursor_motion() {
+    fn debug_input_header_pairs_press_with_cursor() {
         let mut model = ready_model();
         model.debug_input = Some(crate::state::DebugInput::default());
 
         for line in [
             "window Resized(Size { width: 1280.0, height: 800.0 })",
-            "Touch(FingerPressed { y: 760 }) [Ignored]",
-            "Mouse(CursorMoved { y: 20 }) [Ignored]",
+            "scale factor 1",
+            "Mouse(CursorMoved { position: Point { x: 110.0, y: 345.0 } }) [Ignored]",
+            "Mouse(ButtonPressed(Left)) [Ignored]",
+            "window Focused",
+            "Mouse(CursorMoved { position: Point { x: 110.0, y: 20.0 } }) [Ignored]",
         ] {
             let _ = crate::update::handle(&mut model, Message::DebugInput(line.to_string()));
         }
 
         let summary = model.debug_input.as_ref().unwrap().summary();
+        // Focus changes must not replace the window size or scale factor.
         assert!(
-            summary.contains("1280") && summary.contains("FingerPressed"),
+            summary.contains("1280") && summary.contains("scale factor 1"),
             "{summary}"
         );
-        assert!(!summary.contains("CursorMoved"), "{summary}");
+        // The press keeps the cursor position it happened at...
+        assert!(
+            summary
+                .contains("ButtonPressed(Left)) [Ignored] @ cursor Point { x: 110.0, y: 345.0 }"),
+            "{summary}"
+        );
+        // ...while the live cursor shows the latest motion.
+        assert!(
+            summary.contains("cursor Point { x: 110.0, y: 20.0 } |"),
+            "{summary}"
+        );
+        assert!(!summary.contains("Focused"), "{summary}");
+    }
+
+    #[test]
+    fn fit_scale_shrinks_window_larger_than_monitor() {
+        use crate::input::fit_scale;
+        use iced::Size;
+
+        // Steam Deck Game Mode: scale factor 2.1667 makes the 1280x800 screen
+        // only 590.77x369.23 logical pixels.
+        let window = Size::new(1279.8461, 799.8461);
+        let monitor = Size::new(590.7692, 369.23074);
+        let scale = fit_scale(window, monitor).expect("window does not fit");
+        assert!((scale - 1.0 / 2.1666667).abs() < 0.001, "got {scale}");
+        // The resulting window (logical size x scale) fits the monitor.
+        assert!(window.width * scale <= monitor.width + 0.01);
+        assert!(window.height * scale <= monitor.height + 0.01);
+    }
+
+    #[test]
+    fn fit_scale_keeps_windows_that_fit() {
+        use crate::input::fit_scale;
+        use iced::Size;
+
+        let window = Size::new(1280.0, 800.0);
+        assert_eq!(fit_scale(window, Size::new(1920.0, 1080.0)), None);
+        // Exactly the monitor size, with logical-size rounding.
+        assert_eq!(
+            fit_scale(Size::new(1279.85, 799.85), Size::new(1280.0, 800.0)),
+            None
+        );
+        // No usable monitor information.
+        assert_eq!(fit_scale(window, Size::new(0.0, 0.0)), None);
     }
 
     #[test]

@@ -80,6 +80,11 @@ pub(crate) struct ProtonupGui {
     pub show_controller_shortcuts: bool,
     /// Set when gamepad support could not be initialized (headless, no udev, …).
     pub gamepads_unavailable: bool,
+    /// App-level scale factor, multiplied with the system one by iced.
+    ///
+    /// Stays `1.0` unless the window opened larger than its monitor (see
+    /// [`crate::input::fit_scale`]).
+    pub ui_scale: f32,
     /// Input diagnostics state, `Some` when `PROTONUP_DEBUG_INPUT` is set.
     pub debug_input: Option<DebugInput>,
 
@@ -93,10 +98,14 @@ pub(crate) struct ProtonupGui {
 /// What the header shows while input diagnostics are on.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DebugInput {
-    /// Window size and scale factor, as last reported.
+    /// Window size, from the open/resize events.
     pub window: String,
-    /// The last mouse button, wheel or touch event (cursor motion excluded,
-    /// so it does not overwrite the event of interest).
+    /// Scale factor, from startup and rescale events.
+    pub scale: String,
+    /// Last cursor position iced received. Buttons compare presses against
+    /// this, so it is the key value when a press is `[Ignored]`.
+    pub cursor: String,
+    /// The last mouse button, wheel or touch event.
     pub last_press: String,
 }
 
@@ -106,16 +115,39 @@ impl DebugInput {
     pub fn record(&mut self, line: &str) {
         eprintln!("[protonup-rsui input] {line}");
 
-        if line.starts_with("window") || line.starts_with("scale factor") {
+        if line.starts_with("window opened") || line.starts_with("window Resized") {
             self.window = line.to_string();
-        } else if !line.contains("CursorMoved") {
-            self.last_press = line.to_string();
+        } else if line.starts_with("scale factor") || line.starts_with("window Rescaled") {
+            self.scale = line.to_string();
+        } else if line.starts_with("window") {
+            // Focus changes are only logged, never shown in the header.
+        } else if let Some(position) = line
+            .strip_prefix("Mouse(CursorMoved { position: ")
+            .and_then(|rest| rest.split(" })").next())
+        {
+            self.cursor = position.to_string();
+        } else if !line.starts_with("Mouse(CursorMoved") {
+            self.last_press = format!("{line} @ cursor {}", self.cursor_or_unknown());
+        }
+    }
+
+    fn cursor_or_unknown(&self) -> &str {
+        if self.cursor.is_empty() {
+            "unknown"
+        } else {
+            &self.cursor
         }
     }
 
     /// One-line summary for the header.
     pub fn summary(&self) -> String {
-        format!("[input debug] {} | {}", self.window, self.last_press)
+        format!(
+            "[input debug] {} | {} | cursor {} | {}",
+            self.window,
+            self.scale,
+            self.cursor_or_unknown(),
+            self.last_press
+        )
     }
 }
 
@@ -215,6 +247,7 @@ impl Default for ProtonupGui {
             show_keyboard_shortcuts: false,
             show_controller_shortcuts: false,
             gamepads_unavailable: false,
+            ui_scale: 1.0,
             debug_input: crate::input::debug_input_enabled().then(DebugInput::default),
             steam_running: None,
             steam_warning_blink_on: true,
@@ -595,6 +628,11 @@ impl ProtonupGui {
         subscriptions.push(
             iced::keyboard::listen().filter_map(|event| crate::input::keyboard_to_message(&event)),
         );
+
+        // Checks that the window fits its monitor once it opens.
+        subscriptions.push(iced::event::listen_with(
+            crate::input::window_opened_message,
+        ));
 
         if self.debug_input.is_some() {
             subscriptions.push(iced::event::listen_with(crate::input::debug_input_message));

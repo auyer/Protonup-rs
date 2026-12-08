@@ -90,6 +90,46 @@ pub(crate) fn pointer_to_message(
     }
 }
 
+/// Maps a window-opened event to [`Message::WindowOpened`].
+pub(crate) fn window_opened_message(
+    event: iced::Event,
+    _status: iced::event::Status,
+    window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Window(iced::window::Event::Opened { size, .. }) => {
+            Some(Message::WindowOpened(window, size))
+        }
+        _ => None,
+    }
+}
+
+/// The app scale factor that makes a window of `window` size fit `monitor`,
+/// or `None` when it already fits.
+///
+/// Both sizes must be logical sizes at the same scale factor. Under
+/// gamescope (Steam Deck Game Mode) X11 can report a high DPI (a scale
+/// factor of about 2.17), so a 1280x800 logical window becomes 2773x1733
+/// physical pixels on a 1280x800 screen. gamescope still shows it shrunk to
+/// fit, but the pointer is limited to the screen, so taps can never reach the
+/// lower and right parts of the window. Scaling the app down by this factor
+/// (and resizing the window) makes the window match the screen again.
+pub(crate) fn fit_scale(window: iced::Size, monitor: iced::Size) -> Option<f32> {
+    // Tolerates the rounding of logical sizes (e.g. 1279.85 for 1280).
+    const TOLERANCE: f32 = 1.0;
+
+    if window.width <= 0.0 || window.height <= 0.0 || monitor.width <= 0.0 || monitor.height <= 0.0
+    {
+        return None;
+    }
+
+    if window.width <= monitor.width + TOLERANCE && window.height <= monitor.height + TOLERANCE {
+        return None;
+    }
+
+    Some((monitor.width / window.width).min(monitor.height / window.height))
+}
+
 /// Environment variable that turns on pointer/touch input diagnostics.
 pub(crate) const DEBUG_INPUT_ENV: &str = "PROTONUP_DEBUG_INPUT";
 

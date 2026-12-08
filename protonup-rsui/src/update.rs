@@ -521,6 +521,36 @@ fn handle_message(state: &mut ProtonupGui, message: Message) -> Task<Message> {
             None => Task::none(),
         },
 
+        Message::WindowOpened(id, window) => {
+            iced::window::monitor_size(id).map(move |monitor| Message::WindowMonitorChecked {
+                id,
+                window,
+                monitor,
+            })
+        }
+
+        Message::WindowMonitorChecked {
+            id,
+            window,
+            monitor,
+        } => {
+            let Some(scale) = monitor.and_then(|monitor| crate::input::fit_scale(window, monitor))
+            else {
+                return Task::none();
+            };
+
+            state.ui_scale = scale;
+            if let Some(debug) = state.debug_input.as_mut() {
+                debug.record(&format!(
+                    "window {window:?} does not fit monitor {monitor:?}: ui scale {scale}"
+                ));
+            }
+
+            // Keeping the logical size under the lower scale shrinks the
+            // window to the monitor's physical size.
+            iced::window::resize(id, window)
+        }
+
         Message::DebugInput(line) => {
             if let Some(debug) = state.debug_input.as_mut() {
                 debug.record(&line);

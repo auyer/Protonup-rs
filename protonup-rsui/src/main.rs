@@ -53,12 +53,17 @@ impl App {
     fn subscription(&self) -> Subscription<message::Message> {
         self.0.subscription()
     }
+
+    fn scale_factor(&self) -> f32 {
+        self.0.ui_scale
+    }
 }
 
 pub fn main() -> iced::Result {
     iced::application(App::default, App::update, App::view)
         .subscription(App::subscription)
         .title(App::title)
+        .scale_factor(App::scale_factor)
         .window(iced::window::Settings {
             // Start at the Steam Deck resolution (1280x800).
             size: iced::Size::new(1280.0, 800.0),

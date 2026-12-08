@@ -84,6 +84,14 @@ pub(crate) enum Message {
     /// The mouse or touchscreen was used: hide the keyboard/controller
     /// highlight until the next navigation input.
     PointerUsed,
+    /// The main window opened with the given logical size.
+    WindowOpened(iced::window::Id, iced::Size),
+    /// The monitor size of a newly opened window, to check that it fits.
+    WindowMonitorChecked {
+        id: iced::window::Id,
+        window: iced::Size,
+        monitor: Option<iced::Size>,
+    },
     /// Input diagnostics (`PROTONUP_DEBUG_INPUT`): a described input event.
     DebugInput(String),
     /// Input diagnostics: the window opened; its scale factor is queried next.

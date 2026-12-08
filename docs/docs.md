@@ -512,6 +512,15 @@ Reading an event:
   mouse click or as a touch event. gamescope usually turns taps into mouse
   clicks.
 
+If the header shows a scale factor above 1 together with a window larger than
+the screen (for example `scale factor 2.1666667` on the Steam Deck's 1280x800
+screen), the pointer cannot reach the lower and right parts of the window.
+The GUI corrects this itself: when the window opens larger than its monitor, it
+lowers its own scale factor and resizes the window to fit, and logs
+`window … does not fit monitor …: ui scale …`. Setting
+`WINIT_X11_SCALE_FACTOR=1` in the environment avoids the oversized window
+altogether.
+
 **Desktop (or Desktop Mode on the Steam Deck):**
 
 ```bash
