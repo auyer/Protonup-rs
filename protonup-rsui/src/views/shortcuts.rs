@@ -15,6 +15,7 @@ const KEYBOARD_SHORTCUTS: &[(&str, &str)] = &[
     ("TAB", "Focus the next pane (Sidebar → Main → Actions)"),
     ("SHIFT+TAB", "Focus the previous pane"),
     ("↑ / ↓", "Move between options in the focused pane"),
+    ("", "(hold to repeat)"),
     (
         "← / →",
         "Move between horizontal options, e.g. action buttons",
@@ -39,6 +40,7 @@ const CONTROLLER_SHORTCUTS: &[(&str, &str)] = &[
         "D-PAD / LEFT STICK",
         "Move between options in the focused pane",
     ),
+    ("", "(hold to repeat)"),
     (
         "D-PAD ← / →",
         "Move between horizontal options, e.g. action buttons",

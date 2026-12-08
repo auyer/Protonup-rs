@@ -479,6 +479,39 @@ from 25.04. `fontconfig` is optional and only used to find a system font. The
 tests are in `scripts/tests/generate_steam_artwork.bats`; the rendering tests are
 skipped without ImageMagick 7 and the font (`KIBERNETYK_TEST_FONT=/path/to.ttf`).
 
+## GUI (`protonup-rsui`)
+
+### Keyboard and controller navigation
+
+The focus moves between three panes: the sidebar, the main pane and the action
+bar. The `?` key and the (△/Y) button open the full keyboard and controller
+shortcut lists.
+
+Holding a direction repeats the move:
+
+- **D-pad and left stick**: the first move happens on press. After 400 ms
+  (`REPEAT_INITIAL_DELAY`) the move repeats every 100 ms (`REPEAT_INTERVAL`)
+  until the button is released or the stick returns to the deadzone. Changing
+  direction moves at once and restarts the 400 ms delay. Both constants are in
+  `protonup-rsui/src/input.rs`.
+- **Keyboard arrows**: repeat at the operating system's key-repeat rate.
+
+Select, Start, the shoulder buttons and triggers, Space and Enter fire once
+per press.
+
+### App not detected
+
+"Download for Steam" and "Download for Lutris" first check that the app is
+installed (native or Flatpak). When it is not, the main pane shows:
+
+```
+Steam not detected. Choose other or use "Custom Location" instead.
+Is this a bug? Report in https://github.com/auyer/protonup-rs
+```
+
+The URL is the GUI crate's `repository` field. The message clears when another
+sidebar option is chosen.
+
 ### Debugging GUI pointer and touch input
 
 Set `PROTONUP_DEBUG_INPUT=1` to make the GUI report the mouse, touch and window

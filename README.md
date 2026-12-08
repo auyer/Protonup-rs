@@ -224,9 +224,10 @@ Future improvements may include:
 - [x] Replace radial selectors by list of action buttons (removing the need for two clicks) 
 - [x] Add Keyboard/Gamepad interaction
     - [x] Scroll with the right stick
-    - [ ] Hold key to repeat action (or left stick)
+    - [x] Hold key to repeat action (or left stick)
 - [x] Installer option to add to Steam
 - [x] Warn that Steam may require restarting to detect newly installed compatibility tools (GUI note, bold and blinking red when Steam is running; CLI warning when Steam is running)
+- [x] Warn the user when selecting a tool not installed : clicking "Download for Lutris", when it is not installed, should say so.
 
 
 ## Feedbacks & Contributing
