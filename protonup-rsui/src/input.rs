@@ -2,6 +2,8 @@
 //! movement rules. Everything in here is side-effect free so it can be unit
 //! tested without an iced runtime.
 
+use std::time::{Duration, Instant};
+
 use gilrs::Button;
 
 use iced::Task;
@@ -230,52 +232,160 @@ impl StickDirection {
     }
 }
 
-/// Cross-poll state for edge-triggering the left stick.
+/// How long a direction must be held before it starts repeating.
+pub(crate) const REPEAT_INITIAL_DELAY: Duration = Duration::from_millis(400);
+/// Time between repeated moves once repeating has started.
+pub(crate) const REPEAT_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Hold-to-repeat timer for one input source (the D-pad or the left stick).
+///
+/// A press fires once immediately. While the key stays held, [`Self::poll`]
+/// fires again after [`REPEAT_INITIAL_DELAY`] and then every
+/// [`REPEAT_INTERVAL`]. The caller passes the current time in, so the logic
+/// is deterministic and testable.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct HoldRepeat<K> {
+    /// The held key and the instant it fires next.
+    held: Option<(K, Instant)>,
+}
+
+impl<K> Default for HoldRepeat<K> {
+    fn default() -> Self {
+        Self { held: None }
+    }
+}
+
+impl<K: Copy + Eq> HoldRepeat<K> {
+    /// Starts holding `key` and fires it once. Pressing a new key while
+    /// another is held replaces it and restarts the delay.
+    pub fn press(&mut self, key: K, now: Instant) -> K {
+        self.held = Some((key, now + REPEAT_INITIAL_DELAY));
+        key
+    }
+
+    /// Stops repeating `key`. Releasing a key that is not the held one (e.g.
+    /// a late release after switching direction) is ignored.
+    pub fn release(&mut self, key: K) {
+        if self.held_key() == Some(key) {
+            self.held = None;
+        }
+    }
+
+    /// Forgets any held key.
+    pub fn clear(&mut self) {
+        self.held = None;
+    }
+
+    /// The key currently held, if any.
+    pub fn held_key(&self) -> Option<K> {
+        self.held.map(|(key, _)| key)
+    }
+
+    /// Fires the held key when its repeat is due.
+    ///
+    /// The next repeat is scheduled from `now`, so a late poll fires at most
+    /// once instead of catching up with a burst of moves.
+    pub fn poll(&mut self, now: Instant) -> Option<K> {
+        let (key, next) = self.held.as_mut()?;
+        if now < *next {
+            return None;
+        }
+        *next = now + REPEAT_INTERVAL;
+        Some(*key)
+    }
+}
+
+/// Maps a D-pad button to its direction. Other buttons return `None`.
+pub(crate) fn dpad_direction(button: Button) -> Option<StickDirection> {
+    match button {
+        Button::DPadUp => Some(StickDirection::Up),
+        Button::DPadDown => Some(StickDirection::Down),
+        Button::DPadLeft => Some(StickDirection::Left),
+        Button::DPadRight => Some(StickDirection::Right),
+        _ => None,
+    }
+}
+
+fn direction_message(direction: StickDirection) -> Option<Message> {
+    gamepad_to_message(direction.button())
+}
+
+/// Cross-poll state for the left stick.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct StickState {
-    last: (f32, f32),
-    last_direction: Option<StickDirection>,
+    repeat: HoldRepeat<StickDirection>,
 }
 
 impl StickState {
     /// Feeds one stick sample in and emits at most one navigation message.
     ///
-    /// The stick uses a deadzone and edge-triggered semantics: one step per
-    /// threshold crossing, and the stick must return to the deadzone before
-    /// the same direction fires again.
-    pub fn sample(&mut self, stick: (f32, f32)) -> Option<Message> {
+    /// Pushing the stick past the deadzone moves once. Holding it in the
+    /// same direction repeats the move (see [`HoldRepeat`]). Changing
+    /// direction moves immediately, and returning to the deadzone stops.
+    pub fn sample(&mut self, stick: (f32, f32), now: Instant) -> Option<Message> {
         let (x, y) = stick;
-        let in_deadzone = x.abs() < STICK_DEADZONE && y.abs() < STICK_DEADZONE;
 
         let direction = if y.abs() >= STICK_DEADZONE && y.abs() >= x.abs() {
             if y < 0.0 {
-                Some(StickDirection::Down)
+                StickDirection::Down
             } else {
-                Some(StickDirection::Up)
+                StickDirection::Up
             }
         } else if x.abs() >= STICK_DEADZONE {
             if x < 0.0 {
-                Some(StickDirection::Left)
+                StickDirection::Left
             } else {
-                Some(StickDirection::Right)
+                StickDirection::Right
             }
         } else {
-            None
+            // Inside the deadzone.
+            self.repeat.clear();
+            return None;
         };
 
-        if in_deadzone {
-            self.last = (0.0, 0.0);
-            self.last_direction = None;
-            return None;
+        let fired = if self.repeat.held_key() == Some(direction) {
+            self.repeat.poll(now)
+        } else {
+            Some(self.repeat.press(direction, now))
+        };
+
+        fired.and_then(direction_message)
+    }
+}
+
+/// Input state of one gamepad: D-pad and left-stick hold-to-repeat.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct PadState {
+    dpad: HoldRepeat<StickDirection>,
+    stick: StickState,
+}
+
+impl PadState {
+    /// Handles a button press. D-pad directions start hold-to-repeat; every
+    /// other button fires once per press.
+    pub fn button_pressed(&mut self, button: Button, now: Instant) -> Option<Message> {
+        match dpad_direction(button) {
+            Some(direction) => direction_message(self.dpad.press(direction, now)),
+            None => gamepad_to_message(button),
         }
+    }
 
-        let message = (direction != self.last_direction)
-            .then(|| direction.and_then(|d| gamepad_to_message(d.button())))
-            .flatten();
+    /// Handles a button release, stopping a held D-pad direction.
+    pub fn button_released(&mut self, button: Button) {
+        if let Some(direction) = dpad_direction(button) {
+            self.dpad.release(direction);
+        }
+    }
 
-        self.last = stick;
-        self.last_direction = direction;
-        message
+    /// Called once per poll tick: emits a due D-pad repeat and the left-stick
+    /// message for the current stick sample.
+    pub fn tick(&mut self, left_stick: (f32, f32), now: Instant) -> Vec<Message> {
+        self.dpad
+            .poll(now)
+            .and_then(direction_message)
+            .into_iter()
+            .chain(self.stick.sample(left_stick, now))
+            .collect()
     }
 }
 

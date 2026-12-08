@@ -2121,37 +2121,265 @@ mod tests {
         assert!(gamepad_to_message(Button::Select).is_none());
     }
 
+    use crate::input::{
+        HoldRepeat, PadState, REPEAT_INITIAL_DELAY, REPEAT_INTERVAL, StickDirection, dpad_direction,
+    };
+    use std::time::{Duration, Instant};
+
+    const STICK_DOWN: (f32, f32) = (0.0, -0.9);
+    const STICK_CENTER: (f32, f32) = (0.0, 0.0);
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    fn names(messages: &[Message]) -> Vec<String> {
+        messages.iter().map(msg_name).collect()
+    }
+
     #[test]
-    fn stick_is_edge_triggered_with_deadzone() {
+    fn hold_repeat_constants_match_plan() {
+        assert_eq!(REPEAT_INITIAL_DELAY, ms(400));
+        assert_eq!(REPEAT_INTERVAL, ms(100));
+    }
+
+    #[test]
+    fn hold_repeat_fires_on_press_then_after_delay_then_every_interval() {
+        let t0 = Instant::now();
+        let mut repeat = HoldRepeat::default();
+
+        assert_eq!(repeat.press('d', t0), 'd');
+        assert_eq!(repeat.poll(t0), None, "no repeat on the press tick");
+        assert_eq!(
+            repeat.poll(t0 + ms(399)),
+            None,
+            "no repeat before the delay"
+        );
+        assert_eq!(
+            repeat.poll(t0 + ms(400)),
+            Some('d'),
+            "first repeat at the delay"
+        );
+        assert_eq!(repeat.poll(t0 + ms(450)), None);
+        assert_eq!(repeat.poll(t0 + ms(500)), Some('d'), "then every interval");
+        assert_eq!(repeat.poll(t0 + ms(600)), Some('d'));
+    }
+
+    #[test]
+    fn hold_repeat_stops_on_release() {
+        let t0 = Instant::now();
+        let mut repeat = HoldRepeat::default();
+        repeat.press('d', t0);
+        repeat.release('d');
+
+        assert_eq!(repeat.held_key(), None);
+        assert_eq!(repeat.poll(t0 + ms(1000)), None);
+    }
+
+    #[test]
+    fn hold_repeat_new_press_replaces_held_key_and_restarts_delay() {
+        let t0 = Instant::now();
+        let mut repeat = HoldRepeat::default();
+        repeat.press('d', t0);
+
+        assert_eq!(repeat.press('u', t0 + ms(300)), 'u');
+        assert_eq!(
+            repeat.poll(t0 + ms(400)),
+            None,
+            "the old key's deadline must not fire the new key"
+        );
+        assert_eq!(repeat.poll(t0 + ms(700)), Some('u'));
+    }
+
+    #[test]
+    fn hold_repeat_ignores_release_of_a_key_no_longer_held() {
+        let t0 = Instant::now();
+        let mut repeat = HoldRepeat::default();
+        repeat.press('d', t0);
+        repeat.press('u', t0 + ms(10));
+
+        // Late release of the first key.
+        repeat.release('d');
+
+        assert_eq!(repeat.held_key(), Some('u'));
+        assert_eq!(repeat.poll(t0 + ms(410)), Some('u'));
+    }
+
+    #[test]
+    fn hold_repeat_late_poll_fires_once_without_catching_up() {
+        let t0 = Instant::now();
+        let mut repeat = HoldRepeat::default();
+        repeat.press('d', t0);
+
+        // A stalled loop polls long after several intervals were due.
+        assert_eq!(repeat.poll(t0 + ms(1000)), Some('d'));
+        assert_eq!(
+            repeat.poll(t0 + ms(1000)),
+            None,
+            "no burst of catch-up moves"
+        );
+        assert_eq!(repeat.poll(t0 + ms(1099)), None);
+        assert_eq!(repeat.poll(t0 + ms(1100)), Some('d'));
+    }
+
+    #[test]
+    fn stick_moves_on_push_and_repeats_while_held() {
+        let t0 = Instant::now();
         let mut stick = StickState::default();
 
         // Inside the deadzone: nothing.
-        assert!(stick.sample((0.1, 0.1)).is_none());
+        assert!(stick.sample((0.1, 0.1), t0).is_none());
 
-        // Pushed down past the deadzone: one step.
-        let first = stick.sample((0.0, -0.9)).expect("first push should step");
+        // Pushed down past the deadzone: one step right away.
+        let first = stick
+            .sample(STICK_DOWN, t0)
+            .expect("first push should step");
         same_variant("stick down", "MoveDown", &msg_name(&first));
 
-        // Held: no repeat.
+        // Held, before the delay: no repeat.
+        assert!(stick.sample(STICK_DOWN, t0 + ms(16)).is_none());
+        assert!(stick.sample(STICK_DOWN, t0 + ms(399)).is_none());
+
+        // Held past the delay: repeats, then every interval.
+        let repeat = stick
+            .sample(STICK_DOWN, t0 + ms(400))
+            .expect("held stick should repeat after the delay");
+        same_variant("stick repeat", "MoveDown", &msg_name(&repeat));
+        assert!(stick.sample(STICK_DOWN, t0 + ms(450)).is_none());
+        assert!(stick.sample(STICK_DOWN, t0 + ms(500)).is_some());
+    }
+
+    #[test]
+    fn stick_deadzone_stops_repeat_and_next_push_steps_immediately() {
+        let t0 = Instant::now();
+        let mut stick = StickState::default();
+        stick.sample(STICK_DOWN, t0);
+
+        assert!(stick.sample(STICK_CENTER, t0 + ms(200)).is_none());
         assert!(
-            stick.sample((0.0, -0.9)).is_none(),
-            "holding the stick must not repeat"
+            stick.sample(STICK_CENTER, t0 + ms(800)).is_none(),
+            "a centered stick never repeats"
         );
 
-        // Back to centre then down again: another step.
-        assert!(stick.sample((0.0, 0.0)).is_none());
-        assert!(stick.sample((0.0, -0.9)).is_some());
+        // A fresh push steps at once, with a fresh delay.
+        assert!(stick.sample(STICK_DOWN, t0 + ms(810)).is_some());
+        assert!(stick.sample(STICK_DOWN, t0 + ms(1000)).is_none());
+    }
+
+    #[test]
+    fn stick_direction_change_steps_immediately() {
+        let t0 = Instant::now();
+        let mut stick = StickState::default();
+        stick.sample(STICK_DOWN, t0);
+
+        // Rolled from down to right without passing the deadzone.
+        let right = stick
+            .sample((0.9, 0.0), t0 + ms(100))
+            .expect("new direction should step at once");
+        same_variant("stick right", "MoveRight", &msg_name(&right));
+
+        // The new direction has its own delay.
+        assert!(stick.sample((0.9, 0.0), t0 + ms(400)).is_none());
+        assert!(stick.sample((0.9, 0.0), t0 + ms(500)).is_some());
     }
 
     #[test]
     fn stick_horizontal_pushes_map_to_left_and_right() {
+        let t0 = Instant::now();
         let mut stick = StickState::default();
-        let right = stick.sample((0.9, 0.0)).expect("right push");
+        let right = stick.sample((0.9, 0.0), t0).expect("right push");
         same_variant("stick right", "MoveRight", &msg_name(&right));
 
-        assert!(stick.sample((0.0, 0.0)).is_none());
-        let left = stick.sample((-0.9, 0.0)).expect("left push");
+        assert!(stick.sample(STICK_CENTER, t0).is_none());
+        let left = stick.sample((-0.9, 0.0), t0).expect("left push");
         same_variant("stick left", "MoveLeft", &msg_name(&left));
+    }
+
+    #[test]
+    fn dpad_direction_maps_only_dpad_buttons() {
+        assert_eq!(dpad_direction(Button::DPadUp), Some(StickDirection::Up));
+        assert_eq!(dpad_direction(Button::DPadDown), Some(StickDirection::Down));
+        assert_eq!(dpad_direction(Button::DPadLeft), Some(StickDirection::Left));
+        assert_eq!(
+            dpad_direction(Button::DPadRight),
+            Some(StickDirection::Right)
+        );
+
+        for button in [
+            Button::South,
+            Button::East,
+            Button::North,
+            Button::Start,
+            Button::RightTrigger,
+            Button::LeftTrigger2,
+        ] {
+            assert_eq!(dpad_direction(button), None, "{button:?}");
+        }
+    }
+
+    #[test]
+    fn dpad_hold_moves_then_repeats_until_release() {
+        let t0 = Instant::now();
+        let mut pad = PadState::default();
+
+        let first = pad
+            .button_pressed(Button::DPadDown, t0)
+            .expect("press should move");
+        same_variant("dpad down", "MoveDown", &msg_name(&first));
+
+        assert!(pad.tick(STICK_CENTER, t0).is_empty());
+        assert!(pad.tick(STICK_CENTER, t0 + ms(300)).is_empty());
+        assert_eq!(names(&pad.tick(STICK_CENTER, t0 + ms(400))), ["MoveDown"]);
+        assert!(pad.tick(STICK_CENTER, t0 + ms(450)).is_empty());
+        assert_eq!(names(&pad.tick(STICK_CENTER, t0 + ms(500))), ["MoveDown"]);
+
+        pad.button_released(Button::DPadDown);
+        assert!(pad.tick(STICK_CENTER, t0 + ms(600)).is_empty());
+        assert!(pad.tick(STICK_CENTER, t0 + ms(2000)).is_empty());
+    }
+
+    #[test]
+    fn dpad_late_release_of_previous_direction_keeps_new_hold() {
+        let t0 = Instant::now();
+        let mut pad = PadState::default();
+        pad.button_pressed(Button::DPadDown, t0);
+        pad.button_pressed(Button::DPadRight, t0 + ms(50));
+        pad.button_released(Button::DPadDown);
+
+        assert_eq!(names(&pad.tick(STICK_CENTER, t0 + ms(450))), ["MoveRight"]);
+    }
+
+    #[test]
+    fn non_directional_buttons_fire_once_per_press() {
+        let t0 = Instant::now();
+        let mut pad = PadState::default();
+
+        for (button, expected) in [
+            (Button::South, "Select"),
+            (Button::Start, "Primary"),
+            (Button::RightTrigger, "FocusNextPane"),
+            (Button::North, "ToggleControllerShortcuts"),
+        ] {
+            let msg = pad.button_pressed(button, t0).expect("button should map");
+            same_variant(&format!("{button:?}"), expected, &msg_name(&msg));
+        }
+
+        // Still held long after: no repeats from any of them.
+        assert!(pad.tick(STICK_CENTER, t0 + ms(400)).is_empty());
+        assert!(pad.tick(STICK_CENTER, t0 + ms(2000)).is_empty());
+    }
+
+    #[test]
+    fn dpad_and_stick_repeat_independently_in_one_tick() {
+        let t0 = Instant::now();
+        let mut pad = PadState::default();
+        pad.button_pressed(Button::DPadUp, t0);
+
+        // The stick is pushed down on the same tick the D-pad repeat is due.
+        assert_eq!(
+            names(&pad.tick(STICK_DOWN, t0 + ms(400))),
+            ["MoveUp", "MoveDown"]
+        );
     }
 
     #[test]

@@ -670,9 +670,9 @@ fn gamepad_stream() -> impl iced::futures::Stream<Item = Message> {
         };
 
         // TODO: not needed. All connected controllers should trigger the same action
-        // Per-gamepad edge-triggering state for the left stick, so several
-        // controllers can navigate independently.
-        let mut sticks: std::collections::HashMap<gilrs::GamepadId, crate::input::StickState> =
+        // Per-gamepad hold-to-repeat state for the D-pad and the left stick,
+        // so a release on one controller never stops a hold on another.
+        let mut pads: std::collections::HashMap<gilrs::GamepadId, crate::input::PadState> =
             std::collections::HashMap::new();
 
         // Locked ~60 Hz cadence.
@@ -690,26 +690,39 @@ fn gamepad_stream() -> impl iced::futures::Stream<Item = Message> {
                 let mut pending = Vec::new();
 
                 if let Some(backend) = backend.as_mut() {
-                    // 1. Drain discrete events (button presses, hot-plug).
-                    while let Some(gilrs::Event { event, .. }) = backend.next_event() {
-                        if let gilrs::EventType::ButtonPressed(button, _) = event
-                            && let Some(message) = crate::input::gamepad_to_message(button)
-                        {
-                            pending.push(message);
+                    let now = std::time::Instant::now();
+
+                    // 1. Drain discrete events (button presses/releases, hot-plug).
+                    while let Some(gilrs::Event { id, event, .. }) = backend.next_event() {
+                        match event {
+                            gilrs::EventType::ButtonPressed(button, _) => {
+                                if let Some(message) =
+                                    pads.entry(id).or_default().button_pressed(button, now)
+                                {
+                                    pending.push(message);
+                                }
+                            }
+                            gilrs::EventType::ButtonReleased(button, _) => {
+                                if let Some(pad) = pads.get_mut(&id) {
+                                    pad.button_released(button);
+                                }
+                            }
+                            gilrs::EventType::Disconnected => {
+                                pads.remove(&id);
+                            }
+                            _ => {}
                         }
                     }
 
-                    // 2. Poll the continuous left-stick axes on every
-                    // connected gamepad, edge-triggering navigation steps.
+                    // 2. Per connected gamepad: due D-pad repeats, and the
+                    // left stick (moves on push, repeats while held).
                     for (id, pad) in backend.gamepads() {
                         let (x, y) = (
                             pad.value(gilrs::Axis::LeftStickX),
                             pad.value(gilrs::Axis::LeftStickY),
                         );
 
-                        if let Some(message) = sticks.entry(id).or_default().sample((x, y)) {
-                            pending.push(message);
-                        }
+                        pending.extend(pads.entry(id).or_default().tick((x, y), now));
 
                         // The right stick drives continuous scrolling of the
                         // focused pane (edge-free, one pixel step per tick).
