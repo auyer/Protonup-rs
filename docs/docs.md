@@ -478,3 +478,60 @@ ImageMagick 7 (`magick`) is required; Debian ships it from trixie and Ubuntu
 from 25.04. `fontconfig` is optional and only used to find a system font. The
 tests are in `scripts/tests/generate_steam_artwork.bats`; the rendering tests are
 skipped without ImageMagick 7 and the font (`KIBERNETYK_TEST_FONT=/path/to.ttf`).
+
+### Debugging GUI pointer and touch input
+
+Set `PROTONUP_DEBUG_INPUT=1` to make the GUI report the mouse, touch and window
+events it receives. This helps when taps or clicks do not reach a button, for
+example on the Steam Deck under gamescope. When the variable is unset (or `0`)
+nothing changes.
+
+With the variable set, the GUI:
+
+- prints one line per event to stderr, prefixed with `[protonup-rsui input]`:
+  every mouse and touch event, window open/resize/rescale/focus changes, and the
+  scale factor at startup;
+- shows a summary in orange in the header bar (the top bar with "Protonup-rs"),
+  so it can be read without a terminal:
+
+  ```
+  [input debug] window opened size=… | scale factor 1 | cursor Point { x: 110.0, y: 505.0 } | Mouse(ButtonReleased(Left)) [Captured] @ cursor Point { x: 110.0, y: 505.0 }
+  ```
+
+  The fields are the window size, the scale factor, the last cursor position the
+  GUI received, and the last press/release/touch event together with the cursor
+  position at that moment.
+
+Reading an event:
+
+- `[Captured]`: a widget used the event (a button that fired shows this).
+- `[Ignored]`: no widget used it. For a mouse press, this means the cursor
+  position was not over any button. Compare the `@ cursor` position with where
+  you tapped. Gaps between buttons also report `[Ignored]`.
+- `Mouse(...)` vs `Touch(...)`: whether the compositor delivered the tap as a
+  mouse click or as a touch event. gamescope usually turns taps into mouse
+  clicks.
+
+**Desktop (or Desktop Mode on the Steam Deck):**
+
+```bash
+PROTONUP_DEBUG_INPUT=1 protonup-rsui 2>&1 | tee ~/protonup-input.log
+```
+
+**Steam Deck Game Mode:** Game Mode does not show stderr, so send it to a file.
+In Steam, open the shortcut's *Properties → Launch Options* and set:
+
+```
+PROTONUP_DEBUG_INPUT=1 %command% 2>> ~/protonup-input.log
+```
+
+If the file does not appear, use a version that starts its own shell:
+
+```
+bash -c 'PROTONUP_DEBUG_INPUT=1 exec "$@" 2>>"$HOME/protonup-input.log"' -- %command%
+```
+
+Start the app, reproduce the problem (waiting a second between taps makes the
+log easier to read), and take a screenshot of the header with *Steam + R1* if
+useful. The log is at `/home/deck/protonup-input.log`; read it from Desktop Mode
+or over SSH. Clear the launch options afterwards.

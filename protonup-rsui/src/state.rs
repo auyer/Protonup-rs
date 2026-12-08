@@ -80,12 +80,43 @@ pub(crate) struct ProtonupGui {
     pub show_controller_shortcuts: bool,
     /// Set when gamepad support could not be initialized (headless, no udev, …).
     pub gamepads_unavailable: bool,
+    /// Input diagnostics state, `Some` when `PROTONUP_DEBUG_INPUT` is set.
+    pub debug_input: Option<DebugInput>,
 
     /// Whether Steam was running when the current Steam install started.
     /// `None` until the check finishes (or when not installing for Steam).
     pub steam_running: Option<bool>,
     /// Current phase of the blinking Steam restart warning.
     pub steam_warning_blink_on: bool,
+}
+
+/// What the header shows while input diagnostics are on.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DebugInput {
+    /// Window size and scale factor, as last reported.
+    pub window: String,
+    /// The last mouse button, wheel or touch event (cursor motion excluded,
+    /// so it does not overwrite the event of interest).
+    pub last_press: String,
+}
+
+impl DebugInput {
+    /// Records a diagnostics line: prints it to stderr and keeps the
+    /// relevant part for the header.
+    pub fn record(&mut self, line: &str) {
+        eprintln!("[protonup-rsui input] {line}");
+
+        if line.starts_with("window") || line.starts_with("scale factor") {
+            self.window = line.to_string();
+        } else if !line.contains("CursorMoved") {
+            self.last_press = line.to_string();
+        }
+    }
+
+    /// One-line summary for the header.
+    pub fn summary(&self) -> String {
+        format!("[input debug] {} | {}", self.window, self.last_press)
+    }
 }
 
 /// Where keyboard/controller focus currently is.
@@ -184,6 +215,7 @@ impl Default for ProtonupGui {
             show_keyboard_shortcuts: false,
             show_controller_shortcuts: false,
             gamepads_unavailable: false,
+            debug_input: crate::input::debug_input_enabled().then(DebugInput::default),
             steam_running: None,
             steam_warning_blink_on: true,
         }
@@ -563,6 +595,10 @@ impl ProtonupGui {
         subscriptions.push(
             iced::keyboard::listen().filter_map(|event| crate::input::keyboard_to_message(&event)),
         );
+
+        if self.debug_input.is_some() {
+            subscriptions.push(iced::event::listen_with(crate::input::debug_input_message));
+        }
 
         // Mouse/touch presses hide the focus highlight (captured events
         // included, since buttons capture the clicks they handle).

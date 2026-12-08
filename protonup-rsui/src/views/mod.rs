@@ -46,10 +46,15 @@ pub(crate) fn app_view(state: &ProtonupGui) -> Element<'_, Message> {
 
     // The header is fixed-height so it always reserves space, even when the
     // viewport is small (e.g. gamescope on a Steam Deck).
+    let mut header_row = Row::new()
+        .spacing(10)
+        .push(text("Protonup-rs").size(20))
+        .push(iced::widget::space::horizontal());
+    if let Some(debug) = &state.debug_input {
+        header_row = header_row.push(text(debug.summary()).size(11).color([0.9, 0.3, 0.1]));
+    }
     let header = container(
-        Row::new()
-            .push(text("Protonup-rs").size(20))
-            .push(iced::widget::space::horizontal())
+        header_row
             .push(text(&state.global_status).size(12))
             .padding(10)
             .align_y(Center),

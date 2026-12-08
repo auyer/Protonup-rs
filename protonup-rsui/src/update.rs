@@ -521,6 +521,21 @@ fn handle_message(state: &mut ProtonupGui, message: Message) -> Task<Message> {
             None => Task::none(),
         },
 
+        Message::DebugInput(line) => {
+            if let Some(debug) = state.debug_input.as_mut() {
+                debug.record(&line);
+            }
+            Task::none()
+        }
+
+        Message::DebugWindowOpened(id, line) => {
+            if let Some(debug) = state.debug_input.as_mut() {
+                debug.record(&line);
+            }
+            iced::window::scale_factor(id)
+                .map(|factor| Message::DebugInput(format!("scale factor {factor}")))
+        }
+
         Message::PointerUsed => {
             state.focus.disengage();
             Task::none()

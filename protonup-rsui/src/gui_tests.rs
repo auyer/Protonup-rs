@@ -77,6 +77,7 @@ mod tests {
             show_keyboard_shortcuts: false,
             show_controller_shortcuts: false,
             gamepads_unavailable: false,
+            debug_input: None,
             steam_running: None,
             steam_warning_blink_on: true,
         }
@@ -265,6 +266,7 @@ mod tests {
             show_keyboard_shortcuts: false,
             show_controller_shortcuts: false,
             gamepads_unavailable: false,
+            debug_input: None,
             steam_running: None,
             steam_warning_blink_on: true,
         };
@@ -2509,6 +2511,59 @@ mod tests {
         let _ = crate::update::handle(&mut model, Message::Nav(crate::NavAction::MoveDown));
         assert!(model.focus.engaged);
         assert_eq!((model.focus.pane, model.focus.row), (crate::Pane::Main, 1));
+    }
+
+    #[test]
+    fn debug_input_describes_touch_and_skips_keyboard() {
+        use iced::{Point, event, keyboard, touch, window};
+        let map =
+            |e| crate::input::debug_input_message(e, event::Status::Ignored, window::Id::unique());
+
+        let touch = map(iced::Event::Touch(touch::Event::FingerPressed {
+            id: touch::Finger(3),
+            position: Point::new(110.0, 760.0),
+        }));
+        match touch {
+            Some(Message::DebugInput(line)) => {
+                assert!(
+                    line.contains("FingerPressed") && line.contains("760"),
+                    "{line}"
+                );
+                assert!(line.contains("Ignored"), "status should be logged: {line}");
+            }
+            other => panic!(
+                "touch should be logged, got {:?}",
+                other.map(|m| msg_name(&m))
+            ),
+        }
+
+        assert!(
+            map(iced::Event::Keyboard(keyboard::Event::ModifiersChanged(
+                keyboard::Modifiers::default()
+            )))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn debug_input_header_keeps_last_press_over_cursor_motion() {
+        let mut model = ready_model();
+        model.debug_input = Some(crate::state::DebugInput::default());
+
+        for line in [
+            "window Resized(Size { width: 1280.0, height: 800.0 })",
+            "Touch(FingerPressed { y: 760 }) [Ignored]",
+            "Mouse(CursorMoved { y: 20 }) [Ignored]",
+        ] {
+            let _ = crate::update::handle(&mut model, Message::DebugInput(line.to_string()));
+        }
+
+        let summary = model.debug_input.as_ref().unwrap().summary();
+        assert!(
+            summary.contains("1280") && summary.contains("FingerPressed"),
+            "{summary}"
+        );
+        assert!(!summary.contains("CursorMoved"), "{summary}");
     }
 
     #[test]

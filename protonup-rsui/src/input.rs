@@ -90,6 +90,46 @@ pub(crate) fn pointer_to_message(
     }
 }
 
+/// Environment variable that turns on pointer/touch input diagnostics.
+pub(crate) const DEBUG_INPUT_ENV: &str = "PROTONUP_DEBUG_INPUT";
+
+/// Whether input diagnostics were requested (`PROTONUP_DEBUG_INPUT` set to
+/// anything other than empty or `0`).
+pub(crate) fn debug_input_enabled() -> bool {
+    std::env::var(DEBUG_INPUT_ENV).is_ok_and(|value| !value.is_empty() && value != "0")
+}
+
+/// Describes mouse, touch and window-geometry events for input diagnostics.
+///
+/// Every other event is ignored. The text includes the event status, so a
+/// log shows whether a widget consumed the event.
+pub(crate) fn debug_input_message(
+    event: iced::Event,
+    status: iced::event::Status,
+    window: iced::window::Id,
+) -> Option<Message> {
+    use iced::window::Event as WindowEvent;
+
+    match event {
+        iced::Event::Window(WindowEvent::Opened { position, size }) => {
+            Some(Message::DebugWindowOpened(
+                window,
+                format!("window opened size={size:?} position={position:?}"),
+            ))
+        }
+        iced::Event::Window(
+            ref window_event @ (WindowEvent::Resized(_)
+            | WindowEvent::Rescaled(_)
+            | WindowEvent::Focused
+            | WindowEvent::Unfocused),
+        ) => Some(Message::DebugInput(format!("window {window_event:?}"))),
+        iced::Event::Mouse(_) | iced::Event::Touch(_) => {
+            Some(Message::DebugInput(format!("{event:?} [{status:?}]")))
+        }
+        _ => None,
+    }
+}
+
 /// Maps a just-pressed gamepad button to a navigation message.
 pub(crate) fn gamepad_to_message(button: Button) -> Option<Message> {
     let action = match button {

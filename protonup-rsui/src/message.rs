@@ -84,6 +84,10 @@ pub(crate) enum Message {
     /// The mouse or touchscreen was used: hide the keyboard/controller
     /// highlight until the next navigation input.
     PointerUsed,
+    /// Input diagnostics (`PROTONUP_DEBUG_INPUT`): a described input event.
+    DebugInput(String),
+    /// Input diagnostics: the window opened; its scale factor is queried next.
+    DebugWindowOpened(iced::window::Id, String),
     /// Toggle the keyboard shortcuts help panel.
     ToggleKeyboardShortcuts,
     /// Toggle the controller shortcuts help panel.
