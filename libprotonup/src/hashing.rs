@@ -43,10 +43,7 @@ pub async fn hash_check_file<R: AsyncRead + Unpin + ?Sized>(
 
             let hash = hasher.finalize();
 
-            if hex::encode(hash) != expected_hash.trim() {
-                return Ok(false);
-            }
-            Ok(true)
+            Ok(hex::encode(hash) == expected_hash.trim())
         }
         HashSumType::Sha256 => {
             let mut hasher = Sha256::new();
@@ -56,10 +53,7 @@ pub async fn hash_check_file<R: AsyncRead + Unpin + ?Sized>(
 
             let hash = hasher.finalize();
 
-            if hex::encode(hash) != expected_hash.trim() {
-                return Ok(false);
-            }
-            Ok(true)
+            Ok(hex::encode(hash) == expected_hash.trim())
         }
     }
 }

@@ -329,5 +329,9 @@ pub async fn run_cli_mode(
         ));
     }
 
+    if !releases.is_empty() {
+        crate::steam_warning::warn_if_steam_running(std::slice::from_ref(&app_inst));
+    }
+
     Ok(releases)
 }

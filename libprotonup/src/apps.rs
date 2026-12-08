@@ -1,7 +1,7 @@
 use arcstr::ArcStr;
 use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{fmt, str::FromStr};
 
 use crate::sources::ToolType;
@@ -245,3 +245,82 @@ pub static APP_INSTALLATIONS_VARIANTS: &[AppInstallations] = &[
     AppInstallations::Lutris,
     AppInstallations::LutrisFlatpak,
 ];
+
+/// Process name (as reported by `/proc/<pid>/comm`) of the Steam client.
+const STEAM_PROCESS_NAME: &str = "steam";
+
+/// Returns true if a Steam client process is currently running.
+///
+/// Scans `/proc/<pid>/comm` for a process named exactly `steam`. This detects
+/// both native and Flatpak Steam, since sandboxed processes are visible in the
+/// host's `/proc`. Helper processes like `steamwebhelper` are not matched.
+/// Any read error is treated as "not running".
+pub fn detect_steam_running() -> bool {
+    detect_steam_running_in(Path::new("/proc"))
+}
+
+/// Same as [`detect_steam_running`], scanning a custom `/proc`-like root.
+fn detect_steam_running_in(proc_root: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(proc_root) else {
+        return false;
+    };
+
+    entries.flatten().any(|entry| {
+        let is_pid = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()));
+        is_pid
+            && std::fs::read_to_string(entry.path().join("comm"))
+                .is_ok_and(|comm| comm.trim_end() == STEAM_PROCESS_NAME)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_process(root: &Path, pid: &str, comm: &str) {
+        let dir = root.join(pid);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("comm"), format!("{comm}\n")).unwrap();
+    }
+
+    #[test]
+    fn steam_running_detected() {
+        let root = tempfile::tempdir().unwrap();
+        fake_process(root.path(), "1", "systemd");
+        fake_process(root.path(), "4242", "steam");
+        assert!(detect_steam_running_in(root.path()));
+    }
+
+    #[test]
+    fn steam_helpers_are_not_steam() {
+        let root = tempfile::tempdir().unwrap();
+        fake_process(root.path(), "10", "steamwebhelper");
+        fake_process(root.path(), "11", "steam.sh");
+        assert!(!detect_steam_running_in(root.path()));
+    }
+
+    #[test]
+    fn non_pid_entries_and_missing_comm_are_ignored() {
+        let root = tempfile::tempdir().unwrap();
+        // A non-numeric entry named like a process must not count.
+        fake_process(root.path(), "self", "steam");
+        // A pid directory without a comm file.
+        std::fs::create_dir_all(root.path().join("99")).unwrap();
+        std::fs::write(root.path().join("uptime"), "1.0 1.0").unwrap();
+        assert!(!detect_steam_running_in(root.path()));
+    }
+
+    #[test]
+    fn missing_proc_root_is_not_running() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(!detect_steam_running_in(&root.path().join("missing")));
+    }
+
+    #[test]
+    fn detect_steam_running_does_not_panic() {
+        let _ = detect_steam_running();
+    }
+}
