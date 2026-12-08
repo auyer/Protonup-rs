@@ -136,6 +136,47 @@ mod tests {
         Ok(())
     }
 
+    /// Bounds of each sidebar label, rendered at the Steam Deck resolution.
+    fn sidebar_label_bounds(model: &ProtonupGui) -> Result<Vec<iced::Rectangle>, Error> {
+        let mut ui = Simulator::with_size(
+            Settings::default(),
+            Size::new(1280.0, 800.0),
+            crate::views::app_view(model),
+        );
+
+        [
+            "Quick Update",
+            "Download for Steam",
+            "Download for Lutris",
+            "Check What's New",
+            "Close",
+        ]
+        .into_iter()
+        .map(|label| Ok(ui.find(label)?.bounds()))
+        .collect()
+    }
+
+    #[test]
+    fn focus_highlight_does_not_shift_layout() -> Result<(), Error> {
+        // Regression: the focus ring used to add padding only to the focused
+        // option, so the first controller/keyboard input pushed every option
+        // below it down (seen as a one-time "blink" on the Steam Deck).
+        let mut model = ready_model();
+        let unfocused = sidebar_label_bounds(&model)?;
+
+        let _ = crate::update::handle(&mut model, Message::Nav(crate::NavAction::MoveDown));
+        assert!(model.focus.engaged, "first input should engage focus");
+        let engaged = sidebar_label_bounds(&model)?;
+        assert_eq!(unfocused, engaged, "engaging focus must not move options");
+
+        let _ = crate::update::handle(&mut model, Message::Nav(crate::NavAction::MoveDown));
+        assert_eq!(model.focus.row, 1, "second input should move focus");
+        let moved = sidebar_label_bounds(&model)?;
+        assert_eq!(unfocused, moved, "moving focus must not move options");
+
+        Ok(())
+    }
+
     #[test]
     fn sidebar_scrolls_when_buttons_do_not_fit() -> Result<(), Error> {
         let model = ProtonupGui::default();
@@ -2891,18 +2932,34 @@ mod tests {
             width,
         );
 
-        let mut ui = Simulator::with_size(Settings::default(), Size::new(1400.0, 900.0), row);
-        let bounds = ui
-            .find(|c: Candidate<'_>| match c {
-                Candidate::Container { bounds, .. } => Some(bounds),
+        let list_row = crate::views::focus_style::option_list_row(
+            iced::widget::text("GE-Proton9-27"),
+            Highlight::None,
+            Some(Message::ToggleVersion(0)),
+            width,
+        );
+
+        // Outer frame width, which includes the reserved focus-ring space.
+        let frame_width = |element| {
+            let mut ui =
+                Simulator::with_size(Settings::default(), Size::new(1400.0, 900.0), element);
+            ui.find(|c: Candidate<'_>| match c {
+                Candidate::Container { bounds, .. } => Some(bounds.width),
                 _ => None,
             })
-            .expect("checkbox row should have layout bounds");
+            .expect("option row should have layout bounds")
+        };
+
+        let checkbox_width = frame_width(row);
+        let list_width = frame_width(list_row);
 
         assert!(
-            (bounds.width - width).abs() < 0.5,
-            "checkbox option should be {width} wide, got {}",
-            bounds.width
+            (checkbox_width - list_width).abs() < 0.5,
+            "checkbox option should be as wide as a list option ({list_width}), got {checkbox_width}"
+        );
+        assert!(
+            checkbox_width < 1400.0 / 2.0,
+            "checkbox option should not span the pane, got {checkbox_width}"
         );
     }
 

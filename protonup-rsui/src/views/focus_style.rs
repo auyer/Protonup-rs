@@ -145,14 +145,18 @@ pub(crate) fn option_row<'a>(
                 .style(option_button_style),
             highlight,
         ),
-        None => container(content)
-            .padding(10)
-            .width(Length::Fill)
-            .style(|theme: &Theme| container::Style {
-                text_color: Some(theme.extended_palette().background.weak.text),
-                ..container::Style::default()
-            })
-            .into(),
+        // Disabled rows reserve the same ring space as enabled ones so both
+        // line up.
+        None => focus_frame(
+            container(content)
+                .padding(10)
+                .width(Length::Fill)
+                .style(|theme: &Theme| container::Style {
+                    text_color: Some(theme.extended_palette().background.weak.text),
+                    ..container::Style::default()
+                }),
+            Highlight::None,
+        ),
     }
 }
 
@@ -174,10 +178,10 @@ pub(crate) fn option_list_row<'a>(
                 .style(option_button_style),
             highlight,
         ),
-        None => container(content)
-            .padding(10)
-            .width(Length::Fixed(width))
-            .into(),
+        None => focus_frame(
+            container(content).padding(10).width(Length::Fixed(width)),
+            Highlight::None,
+        ),
     }
 }
 
@@ -221,16 +225,16 @@ pub(crate) fn option_button_style(theme: &Theme, status: button::Status) -> butt
 }
 
 /// Wraps `content` in a focus ring when `highlight` is focused.
+///
+/// The ring space is reserved whether or not the option is focused, so moving
+/// focus (or engaging it for the first time) only restyles the frame and never
+/// shifts the layout around it.
 pub(crate) fn focus_frame<'a>(
     content: impl Into<Element<'a, Message>>,
     highlight: Highlight,
 ) -> Element<'a, Message> {
     container(content.into())
-        .padding(if highlight.is_focused() {
-            FOCUS_RING_VISIBLE
-        } else {
-            0.0
-        })
+        .padding(FOCUS_RING_VISIBLE)
         .style(option_container_style(highlight, None))
         .into()
 }
