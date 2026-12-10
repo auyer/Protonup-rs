@@ -15,7 +15,7 @@ Lib, CLI and GUI (wip*, [#113](https://github.com/auyer/Protonup-rs/issues/113))
 
 [![asciicast](https://asciinema.org/a/QZ97c4yRwQ6YczTliB1ziZy5Z.svg)](https://asciinema.org/a/QZ97c4yRwQ6YczTliB1ziZy5Z)
 
-Screenshot (GUI on the left, two screen of the TUI in the right):
+Screenshot (GUI on the left, TUI on the right):
 
 <p align="center">
   <img src="docs/screenshot.jpg" alt="Screenshot" width="1024" />
