@@ -101,6 +101,32 @@
         compatible_applications: [Steam, Lutris],
     ),
     (
+        name: "Proton-EM",
+        forge: GitHub,
+        repository_account: "BananaWorks07",
+        repository_name: "Proton",
+        tool_type: WineBased,
+        release_asset_filter: Some(Prefix("proton-EM")),
+        has_multiple_asset_variations: false,
+        compatible_applications: [Steam, Lutris],
+    ),
+    (
+        name: "DWProton",
+        // TODO: add support
+        // forge: Forgejo("https://dawn.wine"),
+        //repository_account: "dawn-winery",
+        //repository_name: "dwproton",
+        //
+        // for now, use github mirror:
+        forge: GitHub,
+        repository_account: "dawn-winery",
+        repository_name: "dwproton-mirror",
+        tool_type: WineBased,
+        release_asset_filter: Some(Prefix("dwproton-")),
+        has_multiple_asset_variations: false,
+        compatible_applications: [Steam, Lutris],
+    ),
+    (
         name: "WineGE (Deprecated)",
         forge: GitHub,
         repository_account: "GloriousEggroll",
