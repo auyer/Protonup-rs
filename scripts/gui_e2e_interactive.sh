@@ -136,8 +136,9 @@ rm -rf "$compat_dir"/GE-Proton* 2>/dev/null || true
 APP_PID=""
 XVFB_PID=""
 
-# Invoked indirectly through the EXIT trap.
-# shellcheck disable=SC2329
+# Invoked indirectly through the EXIT trap, so shellcheck sees its body as
+# unreachable (SC2317) and the function itself as unused (SC2329).
+# shellcheck disable=SC2317,SC2329
 cleanup() {
     if [ -n "$APP_PID" ]; then
         kill "$APP_PID" 2>/dev/null || true
@@ -186,9 +187,9 @@ app_log() {
 
 # Current window title, or empty while the window does not exist yet.
 window_title() {
-    [ -n "$window_id" ] &&
-        xdotool getwindowname "$window_id" 2>/dev/null ||
-        true
+    if [ -n "$window_id" ]; then
+        xdotool getwindowname "$window_id" 2>/dev/null || true
+    fi
 }
 
 send_key() {
